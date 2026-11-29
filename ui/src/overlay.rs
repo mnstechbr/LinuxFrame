@@ -30,6 +30,7 @@ const POLL: Duration = Duration::from_millis(250);
 /// readings end it.
 fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidates: &[reward_screen::Candidate], found: &Mutex<Option<Found>>, ctx: &Context, note: &dyn Fn(String)) {
     let start = Instant::now();
+    let mut first = true;
     let mut last: Option<Vec<String>> = None;
     while start.elapsed() < READ_FOR {
         let started = Instant::now();
@@ -46,6 +47,11 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
                     let window = [capture.x, capture.y, capture.image.width() as i32, capture.image.height() as i32];
                     *lock(found) = Some(Found { readings, window, at: Instant::now() });
                     ctx.request_repaint();
+                    if first {
+                        // Latency from the screen showing up to the strip having its cards.
+                        note(format!("faixa pronta {} ms após detectar a tela", start.elapsed().as_millis()));
+                        first = false;
+                    }
                     last = Some(names);
                 }
             }

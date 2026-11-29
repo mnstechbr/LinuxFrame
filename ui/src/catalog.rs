@@ -361,8 +361,16 @@ pub fn variant(id: &str) -> Option<&'static str> {
     ["Beginner", "Expert", "Intermediate"].into_iter().find(|kind| path.contains(&format!("/{kind}/")))
 }
 
-pub fn load(account: &Account, lang: Language) -> Result<Vec<Item>, serde_json::Error> {
-    let source = serde_json::from_slice::<Vec<SourceItem>>(CATALOG)?;
+/// The catalog built into the app, used until a newer one is downloaded.
+pub const BUILT_IN: &[u8] = CATALOG;
+
+/// Whether a downloaded catalog is usable: it parses and is not suspiciously small.
+pub fn valid_source(body: &[u8]) -> bool {
+    serde_json::from_slice::<Vec<SourceItem>>(body).is_ok_and(|rows| rows.len() > 10_000)
+}
+
+pub fn load(account: &Account, lang: Language, source: &[u8]) -> Result<Vec<Item>, serde_json::Error> {
+    let source = serde_json::from_slice::<Vec<SourceItem>>(source)?;
     let base_mods: HashSet<&str> = source.iter()
         .filter(|row| row.category == "Mods" && variant(&row.unique_name).is_none())
         .filter_map(|row| row.name.as_deref()).collect();
@@ -479,7 +487,7 @@ mod tests {
 
     #[test]
     fn embedded_catalog_keeps_relic_variants_together_and_separates_necramechs() {
-        let items = load(&Account::default(), Language::Pt).expect("catálogo incluído");
+        let items = load(&Account::default(), Language::Pt, BUILT_IN).expect("catálogo incluído");
         let relic = items.iter().find(|item| item.name == "Relíquia Meso A1").expect("relíquia");
         assert_eq!(relic.section, Section::Relics);
         assert!(relic.ids.len() > 1);
@@ -500,8 +508,8 @@ mod tests {
         let mut account = Account::default();
         let id = "Lotus/Weapons/Grineer/KuvaLich/Secondaries/Nukor/KuvaNukor";
         account.counts.insert(id.into(), 2);
-        let portuguese = load(&account, Language::Pt).unwrap();
-        let english = load(&account, Language::En).unwrap();
+        let portuguese = load(&account, Language::Pt, BUILT_IN).unwrap();
+        let english = load(&account, Language::En, BUILT_IN).unwrap();
         let english_by_id: HashMap<_, _> = english.iter().map(|item| (&item.ids[0], item)).collect();
         assert_eq!(portuguese.len(), english.len());
         for item in &portuguese {

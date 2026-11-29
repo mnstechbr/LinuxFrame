@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.0
+Version:        0.1.1
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -47,5 +47,9 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Sun Nov 29 2026 mnstechbr - 0.1.1-1
+- Item catalog updated daily from WFCD and kept in the local database.
+- Reward assistant logs the time from screen detected to strip ready.
+
 * Sun Nov 29 2026 mnstechbr - 0.1.0-1
 - First package: inventory, farm, statistics, market and the relic reward assistant.

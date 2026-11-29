@@ -35,7 +35,7 @@ Com `--inventory`, o aplicativo roda o coletor em segundo plano: a cada sincroni
 
 O status de posse usa os IDs do jogo e a cobertura registrada no snapshot. As relíquias do mesmo nome aparecem juntas e suas quantidades somam os refinamentos. Itens da conta sem correspondência no catálogo continuam pesquisáveis pelo ID.
 
-O catálogo e as miniaturas públicas vêm de [WFCD Warframe Items](https://github.com/WFCD/warframe-items). O snapshot da conta é lido localmente. As miniaturas são buscadas sob demanda no CDN do WFCD.
+O catálogo e as miniaturas públicas vêm de [WFCD Warframe Items](https://github.com/WFCD/warframe-items). O app traz uma cópia do catálogo e, uma vez por dia, pergunta à API do WFCD se há uma mais nova (com ETag, então sem download quando nada mudou). A versão nova fica no banco local (tabela `documents`) e passa a valer na hora, então itens de atualizações do jogo aparecem sem instalar outra versão do LinuxFrame. O snapshot da conta é lido localmente. As miniaturas são buscadas sob demanda no CDN do WFCD.
 
 ## Histórico e Estatísticas
 

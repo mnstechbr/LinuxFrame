@@ -214,6 +214,9 @@ struct LinuxFrame {
     preview: Option<Preview>,
     /// Text of the problem report while its window is open.
     report: Option<String>,
+    /// Item catalog downloaded after the build (WFCD), newest first over the built-in one.
+    catalog: Option<Vec<u8>>,
+    catalog_updates: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
     /// warframe.market account, started the first time the Market page opens.
     account: Option<wfm::Account>,
     market_page: market_view::Page,
@@ -224,6 +227,45 @@ struct LinuxFrame {
 
 fn section_index(value: Section) -> usize {
     Section::LIST.iter().position(|section| *section == value).unwrap_or_default()
+}
+
+const CATALOG_DOCUMENT: &str = "catalogo-wfcd";
+
+/// Once a day, asks WFCD for a newer item catalog (same fields as the built-in one) and keeps
+/// it in the database, so items added by game updates show up without a new LinuxFrame.
+fn update_catalog(database: PathBuf, ctx: Context) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let _ = thread::Builder::new().name("catalogo".into()).spawn(move || {
+        let Ok(history) = history::History::open(&database) else { return };
+        let saved = history.document(CATALOG_DOCUMENT);
+        let now = pricing::now();
+        if saved.as_ref().is_some_and(|(_, _, fetched)| now - fetched < 24 * 60 * 60) {
+            return;
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).build().into();
+        let mut request = agent.get("https://api.warframestat.us/items/")
+            .query("language", "pt").query("only", "name,uniqueName,type,imageName,category,tradable")
+            .header("User-Agent", "LinuxFrame/0.1 (desktop inventory; +https://github.com/mnstechbr/LinuxFrame)")
+            .header("Accept-Language", "pt");
+        if let Some(etag) = saved.as_ref().and_then(|(_, etag, _)| etag.as_deref()) {
+            request = request.header("If-None-Match", etag);
+        }
+        match request.call() {
+            Ok(mut response) => {
+                let etag = response.headers().get("etag").and_then(|value| value.to_str().ok()).map(str::to_owned);
+                let Ok(body) = response.body_mut().with_config().limit(32 * 1024 * 1024).read_to_vec() else { return };
+                if catalog::valid_source(&body) && history.set_document(CATALOG_DOCUMENT, &body, etag.as_deref(), now).is_ok() {
+                    let _ = send.send(body);
+                    ctx.request_repaint();
+                }
+            }
+            Err(ureq::Error::StatusCode(304)) => {
+                let _ = history.touch_document(CATALOG_DOCUMENT, now);
+            }
+            Err(_) => {}
+        }
+    });
+    receive
 }
 
 fn home_cache() -> PathBuf {
@@ -251,6 +293,8 @@ impl LinuxFrame {
         let prefs = history.as_ref().and_then(|history| history.preference("farm")).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
         let prices = history.as_ref().and_then(|history| history.prices().ok()).unwrap_or_default();
         let pricing = pricing::Pricing::new(&cc.egui_ctx, database.clone().filter(|_| args.preview.is_none()), prices);
+        let catalog = history.as_ref().and_then(|history| history.document(CATALOG_DOCUMENT)).map(|(body, ..)| body).filter(|body| catalog::valid_source(body));
+        let catalog_updates = database.clone().filter(|_| args.preview.is_none()).map(|database| update_catalog(database, cc.egui_ctx.clone()));
         let mut this = Self {
             theme: ThemeArt::load(&cc.egui_ctx)?,
             language,
@@ -270,6 +314,8 @@ impl LinuxFrame {
             wiki: wiki::Wiki::new(&cc.egui_ctx),
             preview: args.preview.map(|destination| Preview { destination, started: Instant::now(), requested: false }),
             report: None,
+            catalog,
+            catalog_updates,
             account: None,
             market_page: market_view::Page::default(),
             art_dir: directory.clone(),
@@ -338,7 +384,7 @@ impl LinuxFrame {
         self.stock.clone_from(account.stock());
         self.xp.clone_from(&account.xp);
         self.synced = account.synced;
-        match catalog::load(&account, self.language) {
+        match catalog::load(&account, self.language, self.catalog.as_deref().unwrap_or(catalog::BUILT_IN)) {
             Ok(items) => self.items = items,
             Err(error) => {
                 self.error = Some(format!("{} {error}", self.language.text("Falha ao ler o catálogo.", "Could not read the catalog.")));
@@ -1109,6 +1155,10 @@ impl eframe::App for LinuxFrame {
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if let Some(body) = self.catalog_updates.as_ref().and_then(|updates| updates.try_recv().ok()) {
+            self.catalog = Some(body);
+            self.reload();
+        }
         self.art.poll(ctx);
         self.market.poll();
         if self.pricing.poll() {

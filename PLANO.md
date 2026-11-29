@@ -23,7 +23,7 @@ O menu lateral é a navegação principal do LinuxFrame. **Inventário** é a pr
 | **Mercado** | Conta do warframe.market com login, minhas ofertas e anunciar do inventário (veja a seção Aba Mercado). |
 | **Configurações** | Idioma, estado da sincronização, cotações (atualizar todas), cache de imagens e o que o assistente de recompensas precisa do sistema. |
 
-Na base do app, o coletor Rust já roda integrado e um banco SQLite local guarda cada sincronização, as mudanças por item e as cotações. Falta levar o catálogo ao banco. A sobreposição no jogo e o empacotamento para Linux completam a entrega.
+Na base do app, o coletor Rust já roda integrado e um banco SQLite local guarda cada sincronização, as mudanças por item e as cotações. O catálogo de itens é atualizado uma vez por dia pela API do WFCD e guardado no banco, com a cópia embutida como reserva. A sobreposição no jogo e o empacotamento para Linux completam a entrega.
 
 ## Catálogo e obtenção
 
@@ -67,7 +67,8 @@ O popup aparece automaticamente quando a fissura oferece a escolha de recompensa
 - **Faixa** ([`ui/src/rewards.rs`](ui/src/rewards.rs), [`ui/src/overlay.rs`](ui/src/overlay.rs)): faz parte do próprio LinuxFrame. Enquanto a escolha está aberta, o app mostra uma janela extra transparente, sem bordas, que não recebe cliques e fica acima do jogo, sob as cartas. A janela existe desde a abertura do app, fora da tela, e na escolha só muda de lugar e desenha (aparece em menos de 0,3 s depois do aviso; o app roda sem vsync para o X11 não segurar o desenho com a janela principal coberta). Na primeira vez que aparece, ela vira uma janela não gerenciada do X11 (override-redirect): o KWin põe o jogo em tela cheia e em foco acima de qualquer janela gerenciada, inclusive "sempre no topo", e esconde as do tipo dica e notificação sobre ele; a não gerenciada fica acima, fora da barra de tarefas e sem tomar o foco; no resto do tempo essa janela não existe. Fora das missões de fissura nada é capturado: só o EE.log é lido. Por isso o LinuxFrame roda pelo X11 (XWayland), onde uma janela pode ficar acima do jogo; ele precisa estar aberto (pode estar minimizado). Cada quadro mostra o nome, a platina, os ducados, o selo de cofre, a posse e o estado do conjunto, as peças do conjunto com a quantidade e o preço do conjunto. Ducados vêm da raridade da peça nas relíquias. As linhas do EE.log em volta das recompensas ficam em `~/.local/share/linuxframe/recompensas-log.txt`, para conferir os sinais na primeira fissura.
 - **Calibrar:** `linuxframe --backdrop captura.png --preview saida.png` desenha a faixa sobre uma captura da tela de recompensas; `--read-rewards captura.png` só lê os nomes. Com `LINUXFRAME_EE_LOG` e `LINUXFRAME_REWARDS_IMAGE`, o app inteiro roda com um log e uma captura de teste.
 - **Validado numa fissura real:** a faixa aparece sobre o jogo assim que o título surge. Cada caixa tem um cenário em pixel art na cor da raridade (Forma, comum, incomum e rara, em `ui/assets/recompensas`) e os ícones de platina e ducado do jogo; não há destaque de carta.
-- **Falta:** medir a latência com marcações de tempo, testar rodadas contínuas, missões em equipe com cartas duplicadas e escalas de interface diferentes da padrão.
+- **Latência:** o registro anota quanto tempo a faixa leva da tela detectada até ter as cartas (cerca de 120 ms nas capturas de teste).
+- **Falta:** conferir em rodadas contínuas e em escalas de interface diferentes da padrão. Restringir os nomes às relíquias do esquadrão ficou de fora: o log nem sempre lista todas, e a leitura já acerta as capturas testadas.
 
 ### Apresentação e decisão
 

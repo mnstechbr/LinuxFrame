@@ -879,7 +879,7 @@ mod tests {
     #[test]
     fn packaged_guides_and_market_match_by_game_id() {
         let data = data().unwrap();
-        let items = catalog::load(&Account::default(), Language::Pt).unwrap();
+        let items = catalog::load(&Account::default(), Language::Pt, catalog::BUILT_IN).unwrap();
         let ash = items.iter().find(|item| item.name == "Ash Prime").unwrap();
         let guide = data.guides(ash)[0].1;
         assert!(guide.components.iter().any(|part| {

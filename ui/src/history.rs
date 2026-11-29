@@ -88,6 +88,7 @@ impl History {
             CREATE INDEX IF NOT EXISTS changes_by_revision ON changes (revision);
             CREATE TABLE IF NOT EXISTS prices (slug TEXT PRIMARY KEY, sell REAL, buy REAL, fetched INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS documents (name TEXT PRIMARY KEY, body BLOB NOT NULL, etag TEXT, fetched INTEGER NOT NULL);
         ")?;
         Ok(Self { db })
     }
@@ -200,6 +201,22 @@ impl History {
 
     pub fn preference(&self, key: &str) -> Option<String> {
         self.db.query_row("SELECT value FROM preferences WHERE key = ?1", [key], |row| row.get(0)).ok()
+    }
+
+    /// A downloaded data file kept in the database: (body, ETag, fetch time).
+    pub fn document(&self, name: &str) -> Option<(Vec<u8>, Option<String>, i64)> {
+        self.db.query_row("SELECT body, etag, fetched FROM documents WHERE name = ?1", [name], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).ok()
+    }
+
+    pub fn set_document(&self, name: &str, body: &[u8], etag: Option<&str>, fetched: i64) -> rusqlite::Result<()> {
+        self.db.execute("INSERT OR REPLACE INTO documents (name, body, etag, fetched) VALUES (?1, ?2, ?3, ?4)", params![name, body, etag, fetched])?;
+        Ok(())
+    }
+
+    /// Marks a document as checked now without changing it (the server said it is the same).
+    pub fn touch_document(&self, name: &str, fetched: i64) -> rusqlite::Result<()> {
+        self.db.execute("UPDATE documents SET fetched = ?2 WHERE name = ?1", params![name, fetched])?;
+        Ok(())
     }
 
     pub fn set_preference(&self, key: &str, value: &str) -> rusqlite::Result<()> {
