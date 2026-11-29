@@ -4,6 +4,18 @@ Aplicativo desktop em Rust com egui e eframe. A janela mostra o catálogo em por
 
 ## Instalar
 
+### Pacote RPM (Fedora)
+
+```sh
+git archive --prefix=linuxframe-0.1.0/ -o ~/rpmbuild/SOURCES/linuxframe-0.1.0.tar.gz HEAD
+rpmbuild -ba packaging/linuxframe.spec
+sudo dnf install ~/rpmbuild/RPMS/x86_64/linuxframe-0.1.0-1.*.rpm
+```
+
+O pacote instala `/usr/bin/linuxframe`, a entrada no menu, o ícone e o serviço de usuário `linuxframe-coletor` (desligado; ative com `systemctl --user enable --now linuxframe-coletor`). Ele traz o Tesseract (`tesseract-libs` e o inglês) e o `libsecret` como dependências, e recomenda o pacote de português do Tesseract. Os dados de cada pessoa continuam em `~/.local/share/linuxframe`.
+
+### Na pasta do usuário, sem root
+
 ```sh
 cargo build --release --locked
 ./target/release/linuxframe --install
