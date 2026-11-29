@@ -23,6 +23,7 @@ mod reward_screen;
 mod rewards;
 mod routes;
 mod stats;
+mod tray;
 mod wiki;
 mod wfm;
 
@@ -202,6 +203,10 @@ struct LinuxFrame {
     farm: farm::Farm,
     farm_page: farm_view::FarmPage,
     assistant: overlay::Assistant,
+    /// Requests from the tray icon; `None` without a tray, and closing then quits.
+    tray: Option<Arc<std::sync::atomic::AtomicU8>>,
+    /// The player chose to quit from the tray: the close is not turned into hiding.
+    quitting: bool,
     /// Account quantity by canonical id, from the last snapshot.
     stock: std::collections::HashMap<String, u64>,
     /// Ids of catalog items the snapshot did not cover, and whether it covered the blueprints.
@@ -311,6 +316,7 @@ impl LinuxFrame {
             account_loaded: false, live: Arc::new(Mutex::new(Live::Off)), synced: None, history, pricing, stats: None,
             farm: farm::Farm::new(&cc.egui_ctx, home_cache().join("drops"), true),
             farm_page: farm_view::FarmPage::with(prefs),
+            tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false,
             assistant: overlay::Assistant::new(backdrop), farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
             mod_category: mod_filter::Category::All, mod_sort: mod_filter::Sort::Name, sort_descending: false,
             tab: args.profile, profile_item: None, market_options: profile::MarketOptions::default(), mod_rank: None,
@@ -416,6 +422,11 @@ impl LinuxFrame {
         self.farm_page.gains = None;
         self.refresh_prices();
         self.rebuild(false);
+        // Reading the snapshot and the catalog leaves freed heap behind; hand it back.
+        // SAFETY: malloc_trim only releases free memory.
+        unsafe {
+            libc::malloc_trim(0);
+        }
     }
 
     /// Queues prices for the account's tradeable items first, then for every mod (for the
@@ -696,11 +707,12 @@ impl LinuxFrame {
         }
         // Image cache: thumbnails come back on demand after clearing.
         // Files the app downloaded: all of its own cache folder; in a folder the player chose
-        // (--art-dir), only the catalog's image names and the wiki's hashed files.
+        // (--art-dir), only the names the app recorded when it wrote them.
         let own = self.art_dir == home_cache().join("images");
-        let names: std::collections::HashSet<&str> = self.items.iter().filter_map(|item| item.image.as_deref()).collect();
+        let recorded = std::fs::read_to_string(self.art_dir.join(art::DOWNLOADED)).unwrap_or_default();
+        let names: std::collections::HashSet<&str> = recorded.lines().collect();
         let managed = |entry: &std::fs::DirEntry| entry.file_type().is_ok_and(|kind| kind.is_file()) && entry.file_name().to_str().is_some_and(|name|
-            own || names.contains(name) || name.starts_with("wiki-") && name.ends_with(".image"));
+            name != art::DOWNLOADED && (own || names.contains(name)));
         let usage = *self.art_usage.get_or_insert_with(|| std::fs::read_dir(&self.art_dir).map(|entries| entries.flatten()
             .filter(|entry| managed(entry)).filter_map(|entry| entry.metadata().ok())
             .fold((0, 0), |(count, bytes), meta| (count + 1, bytes + meta.len()))).unwrap_or_default());
@@ -717,6 +729,7 @@ impl LinuxFrame {
                 for entry in entries.flatten().filter(|entry| managed(entry)) {
                     let _ = std::fs::remove_file(entry.path());
                 }
+                let _ = std::fs::remove_file(self.art_dir.join(art::DOWNLOADED));
             }
             self.art_usage = None;
         }
@@ -1171,6 +1184,31 @@ impl LinuxFrame {
     }
 }
 
+impl LinuxFrame {
+    /// With a tray icon, closing the window hides it (the reward assistant keeps working); the
+    /// tray shows it again or quits.
+    fn tray_requests(&mut self, ctx: &Context) {
+        use std::sync::atomic::Ordering;
+        let Some(request) = &self.tray else { return };
+        match request.swap(tray::NONE, Ordering::Relaxed) {
+            tray::SHOW => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            tray::QUIT => {
+                self.quitting = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            _ => {}
+        }
+        if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+    }
+}
+
 impl eframe::App for LinuxFrame {
     /// Transparent, so the reward assistant's window shows only its cards; the main window
     /// paints its own background.
@@ -1179,6 +1217,7 @@ impl eframe::App for LinuxFrame {
     }
 
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        self.tray_requests(ctx);
         if let Some(body) = self.catalog_updates.as_ref().and_then(|updates| updates.try_recv().ok()) {
             self.catalog = Some(body);
             self.reload();
@@ -1735,6 +1774,12 @@ fn read_rewards(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>
 }
 
 fn main() -> eframe::Result<()> {
+    // glibc gives each thread its own malloc arena; with a dozen worker threads that alone
+    // held ~90 MB of idle memory. Two arenas keep the app lean at no measurable cost.
+    // SAFETY: mallopt only tunes the allocator and runs before any other thread starts.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+    }
     let mut args = Args::parse();
     if args.install {
         if let Err(error) = install::install(args.inventory.as_deref(), args.art_dir.as_deref()) {
@@ -1762,6 +1807,30 @@ fn main() -> eframe::Result<()> {
         }
         return Ok(());
     }
+    // One window per session: opening the app again brings back the one waiting in the tray.
+    let _single = if args.preview.is_none() && args.backdrop.is_none() {
+        let path = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join("linuxframe-app.lock");
+        match collector_lock(&path) {
+            Ok(Some(mut held)) => {
+                use std::io::Write;
+                let _ = held.set_len(0).and_then(|()| write!(held, "{}", std::process::id()));
+                Some(held)
+            }
+            Ok(None) => {
+                if let Some(pid) = std::fs::read_to_string(&path).ok().and_then(|text| text.trim().parse::<u32>().ok()) {
+                    let shown = std::process::Command::new("busctl").args(["--user", "call", &format!("org.kde.StatusNotifierItem-{pid}-1"),
+                        "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", "0", "0"]).status().is_ok_and(|status| status.success());
+                    if shown {
+                        return Ok(());
+                    }
+                }
+                None
+            }
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("LinuxFrame")
         .with_app_id("local.LinuxFrame")

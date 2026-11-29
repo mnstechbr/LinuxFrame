@@ -59,7 +59,8 @@ pub fn watch(destination: &Path, diagnostics: bool, report: &mut dyn FnMut(&str)
     report("Aguardando o Warframe.");
     while !stopped() {
         let Some(process) = find_process()? else {
-            thread::sleep(Duration::from_secs(1));
+            // The game takes far longer than this to start; scanning /proc less often keeps the recorder idle.
+            thread::sleep(Duration::from_secs(3));
             continue;
         };
         let mut collector = match Collector::open(&process) {

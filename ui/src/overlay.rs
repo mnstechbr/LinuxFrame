@@ -130,7 +130,8 @@ impl Assistant {
         });
         let (found, ctx) = (self.found.clone(), ctx.clone());
         let _ = std::thread::Builder::new().name("leitor-de-recompensas".into()).spawn(move || {
-            let Ok(mut ocr) = reward_screen::Ocr::new() else { return };
+            // Tesseract takes tens of MB: it is loaded when a fissure starts and let go after it.
+            let mut ocr: Option<reward_screen::Ocr> = None;
             let debug = std::env::var_os("LINUXFRAME_OCR_DEBUG").is_some();
             let note = |text: String| {
                 use std::io::Write;
@@ -156,7 +157,12 @@ impl Assistant {
                         note(format!("{event:?}"));
                         match event {
                             Event::Fissure => (fissure, game) = (true, None),
-                            Event::Left => fissure = false,
+                            Event::Left => {
+                                fissure = false;
+                                if !open {
+                                    ocr = None;
+                                }
+                            }
                             Event::Open => log_open = true,
                             // The game also writes "Relic timer closed" as the choice opens,
                             // and the log arrives late: while the title shows, it decides.
@@ -178,7 +184,11 @@ impl Assistant {
                     game = reward_screen::Game::find().map_err(|error| note(format!("janela do jogo: {error}"))).ok();
                 }
                 let Some(window) = &game else { continue };
-                let title = match window.reward_title(&mut ocr) {
+                if ocr.is_none() {
+                    ocr = reward_screen::Ocr::new().map_err(|error| note(format!("Tesseract: {error}"))).ok();
+                }
+                let Some(ocr) = ocr.as_mut() else { continue };
+                let title = match window.reward_title(ocr) {
                     Ok(title) => title,
                     Err(error) => {
                         note(format!("título: {error}"));
@@ -198,7 +208,7 @@ impl Assistant {
                             Ok(changed) => note(format!("faixa acima do jogo{}", if changed { " (refeita)" } else { "" })),
                             Err(error) => note(format!("faixa: {error}")),
                         }
-                        read_cards(window, &mut ocr, &candidates, &found, &ctx, &note);
+                        read_cards(window, ocr, &candidates, &found, &ctx, &note);
                     }
                 } else if open && title_seen {
                     // Two misses in a row: the choice is over.

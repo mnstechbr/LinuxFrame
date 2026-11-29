@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.3
+Version:        0.1.4
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -48,6 +48,18 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Sun Nov 29 2026 mnstechbr - 0.1.4-1
+- Closing the window keeps LinuxFrame in the system tray; the tray reopens it or quits.
+  Opening the app again brings back the running one.
+- About 40% less memory at idle (two malloc arenas, freed heap returned after parsing,
+  Tesseract loaded only during fissures); the recorder scans for the game less often.
+- History: rows from older databases and missing balances no longer make changes.
+- Drop tables: a truncated cache is downloaded again and replaced atomically.
+- Reward reader: the word that tells parts apart must be on the card; wider card spacings;
+  a replaced EE.log is read from its start.
+- Market: variant picker for items with several (fish), lot-sized edits.
+- Strip shows "—" for parts of unknown ownership; thumbnail cleanup uses a list of downloads.
+
 * Sun Nov 29 2026 mnstechbr - 0.1.3-1
 - History: a snapshot that skips an inventory group no longer records losses and gains;
   the reward strip says ownership is unknown for parts the snapshot did not cover.

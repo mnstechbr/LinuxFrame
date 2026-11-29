@@ -25,6 +25,9 @@ pub struct Change {
     pub delta: i64,
 }
 
+/// Stock group of the currency balances.
+const BALANCE_GROUP: &str = "_saldo";
+
 /// What a snapshot covered: the inventory group of each listed item and the groups that came
 /// complete (every row, every quantity).
 pub struct Coverage<'a> {
@@ -131,8 +134,15 @@ impl History {
             let stock = &stock;
             let previous: HashMap<String, (i64, Option<String>)> = tx.prepare("SELECT item, quantity, grp FROM stock")?
                 .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?.collect::<Result<_, _>>()?;
-            // Rows without a group (currencies, databases from before groups) keep the old rule.
-            let gone = |group: &Option<String>| group.as_ref().is_none_or(|group| coverage.complete.contains(group));
+            // An absent item is gone only when its group came complete. A balance missing from
+            // the snapshot keeps its last value. Rows from before groups were recorded have no
+            // group: they are gone only when every group of the snapshot came complete.
+            let whole = !coverage.complete.is_empty() && coverage.group_of.values().all(|group| coverage.complete.contains(group));
+            let gone = |group: &Option<String>| match group.as_deref() {
+                None => whole,
+                Some(group) => group != BALANCE_GROUP && coverage.complete.contains(group),
+            };
+            let kept = |group: &Option<String>| !gone(group);
             if newest.is_some() {
                 let mut insert = tx.prepare("INSERT INTO changes (revision, item, delta) VALUES (?1, ?2, ?3)")?;
                 for (item, quantity) in stock {
@@ -155,11 +165,12 @@ impl History {
             tx.execute("DELETE FROM stock", [])?;
             let mut insert = tx.prepare("INSERT INTO stock (item, quantity, grp) VALUES (?1, ?2, ?3)")?;
             for (item, quantity) in stock {
-                insert.execute(params![item, i64::try_from(*quantity).unwrap_or(i64::MAX), coverage.group_of.get(item)])?;
+                let group = coverage.group_of.get(item).map(String::as_str).or(balances.contains_key(item).then_some(BALANCE_GROUP));
+                insert.execute(params![item, i64::try_from(*quantity).unwrap_or(i64::MAX), group])?;
             }
             // Items the snapshot did not cover keep their last known quantity.
             for (item, (quantity, group)) in &previous {
-                if !stock.contains_key(item) && !gone(group) {
+                if !stock.contains_key(item) && kept(group) {
                     insert.execute(params![item, quantity, group])?;
                 }
             }
@@ -324,6 +335,25 @@ mod tests {
         assert!(history.changes(10).unwrap().is_empty(), "the Warframes group missing once is not -1 then +1");
         history.record("d", 40, &none, &stock(&[]), &covered).unwrap();
         assert_eq!(history.changes(10).unwrap().into_iter().map(|change| change.delta).collect::<Vec<_>>(), [-1], "a complete group without it is a real loss");
+    }
+
+    #[test]
+    fn old_rows_and_missing_balances_make_no_changes() {
+        let mut history = History::memory().unwrap();
+        let (group_of, complete) = full(&["Ash"]);
+        let covered = Coverage { group_of: &group_of, complete: &complete };
+        let credits = |amount| BTreeMap::from([("RegularCredits".to_owned(), amount)]);
+        history.record("a", 10, &credits(123_456), &stock(&[("Ash", 1)]), &covered).unwrap();
+        // A database from before groups: its rows have none.
+        history.db.execute("UPDATE stock SET grp = NULL WHERE item = 'Ash'", []).unwrap();
+        let empty = HashSet::new();
+        let partial = Coverage { group_of: &group_of, complete: &empty };
+        history.record("b", 20, &BTreeMap::new(), &stock(&[]), &partial).unwrap();
+        history.record("c", 30, &credits(123_456), &stock(&[("Ash", 1)]), &covered).unwrap();
+        let changes: Vec<_> = history.changes(10).unwrap().into_iter().map(|change| (change.item, change.delta)).collect();
+        assert!(changes.is_empty(), "the old row waits through a partial sync; the balance keeps its value: {changes:?}");
+        history.record("d", 40, &credits(123_456), &stock(&[]), &covered).unwrap();
+        assert_eq!(history.changes(10).unwrap().len(), 1, "a whole snapshot without Ash is a real loss");
     }
 
     #[test]

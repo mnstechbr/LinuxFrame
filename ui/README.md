@@ -34,6 +34,8 @@ Sem `--inventory`, o app usa `~/.local/share/linuxframe/inventory.json`, que o c
 
 Com `--inventory`, o aplicativo roda o coletor em segundo plano: a cada sincronização do jogo (fim de missão, relé, compra) ele grava o snapshot nesse arquivo e atualiza a grade, as moedas do topo e o horário no rodapé. Também recarrega o snapshot quando outro processo altera o arquivo. Também aceita `--section relics`, `--filter missing` e um caminho opcional `--art-dir` para o cache das miniaturas.
 
+Fechar a janela deixa o app na bandeja do sistema (o assistente de recompensas continua ativo). O ícone abre a janela de novo ou fecha de vez; abrir o LinuxFrame pelo menu enquanto ele está na bandeja traz a mesma janela. Sem bandeja na área de trabalho, fechar encerra o app.
+
 O status de posse usa os IDs do jogo e a cobertura registrada no snapshot. As relíquias do mesmo nome aparecem juntas e suas quantidades somam os refinamentos. Itens da conta sem correspondência no catálogo continuam pesquisáveis pelo ID.
 
 O catálogo e as miniaturas públicas vêm de [WFCD Warframe Items](https://github.com/WFCD/warframe-items). O app traz uma cópia do catálogo e, uma vez por dia, pergunta à API do WFCD se há uma mais nova (com ETag, então sem download quando nada mudou). A versão nova fica no banco local (tabela `documents`) e passa a valer na hora, então itens de atualizações do jogo aparecem sem instalar outra versão do LinuxFrame. O snapshot da conta é lido localmente. As miniaturas são buscadas sob demanda no CDN do WFCD.

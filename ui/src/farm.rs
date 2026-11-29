@@ -377,28 +377,43 @@ pub fn cached(cache: &Path) -> Option<Tables> {
 
 /// Uses the cached tables, downloading them again when their published version changed.
 fn load_tables(agent: &ureq::Agent, cache: &Path, tables: &Mutex<Option<Arc<Tables>>>) -> Result<(), String> {
+    let result = load_tables_once(agent, cache, tables);
+    // Parsing the 7 MB JSON leaves tens of MB of freed heap behind; give it back to the system.
+    // SAFETY: malloc_trim only releases free memory.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    result
+}
+
+fn load_tables_once(agent: &ureq::Agent, cache: &Path, tables: &Mutex<Option<Arc<Tables>>>) -> Result<(), String> {
     let (data, version) = (cache.join("all.json"), cache.join("version"));
     let cached = std::fs::read_to_string(&version).unwrap_or_default();
     let read = |path: &Path| -> Option<Value> { serde_json::from_slice(&std::fs::read(path).ok()?).ok() };
-    let have = tables.lock().map(|tables| tables.is_some()).unwrap_or(false);
+    let mut have = tables.lock().map(|tables| tables.is_some()).unwrap_or(false);
     if !have {
         if let Some(all) = read(&data) {
             if let Ok(mut tables) = tables.lock() {
                 *tables = Some(Arc::new(Tables::parse(&all, cached.clone())));
+                have = true;
             }
         }
     }
     let latest = agent.get(INFO).call().and_then(|mut response| response.body_mut().read_json::<Value>())
         .map_err(|error| format!("Tabelas de drop: {error}"))?["hash"].as_str().unwrap_or("").to_owned();
-    if latest.is_empty() || (latest == cached && data.is_file()) {
+    // The cache counts only when it was read: a truncated file is downloaded again.
+    if latest.is_empty() || (latest == cached && have) {
         return Ok(());
     }
     let bytes = agent.get(DROPS).call().and_then(|mut response| response.body_mut().with_config().limit(64 << 20).read_to_vec())
         .map_err(|error| format!("Tabelas de drop: {error}"))?;
     let all: Value = serde_json::from_slice(&bytes).map_err(|error| format!("Tabelas de drop: {error}"))?;
+    // Written aside and renamed, so a crash never leaves half a file under the real name.
     let _ = std::fs::create_dir_all(cache);
-    let _ = std::fs::write(&data, &bytes);
-    let _ = std::fs::write(&version, &latest);
+    let partial = cache.join("all.json.partial");
+    if std::fs::write(&partial, &bytes).is_ok() && std::fs::rename(&partial, &data).is_ok() {
+        let _ = std::fs::write(&version, &latest);
+    }
     if let Ok(mut tables) = tables.lock() {
         *tables = Some(Arc::new(Tables::parse(&all, latest)));
     }

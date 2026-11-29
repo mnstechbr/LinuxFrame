@@ -30,6 +30,9 @@ pub struct CatalogItem {
     pub game_ref: String,
     #[serde(default)]
     i18n: HashMap<String, Names>,
+    /// Variants the market lists separately (relic refinements, fish sizes…).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subtypes: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
@@ -256,6 +259,8 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
                 let chosen = match &subtype {
                     Some(wanted) => Some(subtypes.iter().find(|known| known.as_str() == Some(wanted.as_str())).ok_or_else(|| format!("{} {wanted}.",
                         lang.text("O warframe.market não oferece esta variante:", "warframe.market does not offer this variant:")))?),
+                    // Several variants and none chosen: the order would guess.
+                    None if subtypes.len() > 1 => return Err(lang.text("Escolha a variante antes de publicar.", "Choose the variant before publishing.").to_owned()),
                     None => subtypes.first(),
                 };
                 if let Some(chosen) = chosen {
@@ -295,7 +300,7 @@ fn refresh(client: &mut Client, state: &Mutex<State>) -> Result<(), String> {
 
 /// The market catalog, kept on disk and fetched again only when its version changes.
 fn load_catalog(client: &mut Client) -> Result<HashMap<String, CatalogItem>, String> {
-    let path = crate::home_cache().join("warframe-market-items.json");
+    let path = crate::home_cache().join("warframe-market-items-2.json");
     let version = client.call("GET", "/v2/versions", None).ok().and_then(|value| value["data"]["collections"]["items"].as_str().map(str::to_owned));
     let cached: Option<(String, Vec<CatalogItem>)> = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let items = match cached {

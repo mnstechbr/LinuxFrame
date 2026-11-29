@@ -205,6 +205,9 @@ impl Art {
     }
 }
 
+/// List of the files this app downloaded into the image folder, one name per line.
+pub const DOWNLOADED: &str = ".linuxframe-baixados";
+
 const WIKI_IMAGES: &str = "https://wiki.warframe.com/images/";
 
 fn cached_path(cache: &Path, name: &str) -> PathBuf {
@@ -291,8 +294,12 @@ fn get(agent: &ureq::Agent, cache: &Path, name: &str) -> Option<Decoded> {
         .header("User-Agent", "LinuxFrame/0.1 (desktop inventory)").call().ok()?;
     let bytes = response.body_mut().with_config().limit(4 * 1024 * 1024).read_to_vec().ok()?;
     let decoded = decode(&bytes)?;
-    if fs::create_dir_all(cache).is_ok() {
-        let _ = fs::write(path, bytes);
+    if fs::create_dir_all(cache).is_ok() && fs::write(&path, bytes).is_ok() {
+        // The files this app wrote, so clearing never touches anything else in a chosen folder.
+        use std::io::Write;
+        if let (Some(file), Ok(mut list)) = (path.file_name().and_then(|name| name.to_str()), fs::OpenOptions::new().create(true).append(true).open(cache.join(DOWNLOADED))) {
+            let _ = writeln!(list, "{file}");
+        }
     }
     Some(decoded)
 }

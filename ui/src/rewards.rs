@@ -69,8 +69,8 @@ pub struct Card {
     pub needed: u64,
     /// Whether the built item is in the account.
     pub built: Option<bool>,
-    /// Short part name, owned and needed for each part of the set.
-    pub parts: Vec<(String, u64, u64)>,
+    /// Short part name, owned (`None` when unknown) and needed for each part of the set.
+    pub parts: Vec<(String, Option<u64>, u64)>,
     pub platinum: Option<f64>,
     pub set_platinum: Option<f64>,
     pub ducats: u32,
@@ -231,7 +231,7 @@ pub fn card(english: &str, context: &Context) -> Card {
         owned: part.and_then(|part| owned_of(&part.id)),
         needed: part.map_or(1, |part| part.count),
         built: set.and_then(|set| owned_of(&set.id).map(|amount| amount > 0)),
-        parts: set.map(|set| set.parts.iter().map(|(id, component, count)| (short(component, lang), owned_of(id).unwrap_or_default(), *count)).collect()).unwrap_or_default(),
+        parts: set.map(|set| set.parts.iter().map(|(id, component, count)| (short(component, lang), owned_of(id), *count)).collect()).unwrap_or_default(),
         platinum: if key.starts_with("forma") { Some(0.) } else { price(listing(english, false), context.prices) },
         set_platinum: set.and_then(|set| price(listing(&format!("{} Set", set.title), true), context.prices)),
         ducats: context.tables.map_or(0, |tables| ducats(&key, tables)),
@@ -369,12 +369,12 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card, lang: Language, k: f32) {
         let width = (CARD_WIDTH - 16.) * k / card.parts.len() as f32;
         for (index, (part, owned, needed)) in card.parts.iter().enumerate() {
             let center = pos2(rect.left() + 8. * k + width * (index as f32 + 0.5), y + 14. * k);
-            let done = owned >= needed;
+            let done = owned.is_some_and(|owned| owned >= *needed);
             let cell = Rect::from_center_size(center, vec2(width - 4. * k, 30. * k));
             p.rect_filled(cell, 4, Color32::from_rgba_unmultiplied(10, 6, 18, 190));
             p.rect_stroke(cell, 4, Stroke::new(k, if done { TEAL } else { LINE }), egui::StrokeKind::Inside);
             p.text(center - vec2(0., 6. * k), Align2::CENTER_CENTER, part, font(10.), MUTED);
-            p.text(center + vec2(0., 7. * k), Align2::CENTER_CENTER, owned.to_string(), mono(12. * k), if done { TEAL } else { INK });
+            p.text(center + vec2(0., 7. * k), Align2::CENTER_CENTER, owned.map_or_else(|| "—".to_owned(), |owned| owned.to_string()), mono(12. * k), if done { TEAL } else { INK });
         }
         y += 36. * k;
         if let Some(set) = card.set_platinum {

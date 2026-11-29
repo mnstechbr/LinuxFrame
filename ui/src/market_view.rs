@@ -15,8 +15,8 @@ pub struct Page {
     password: String,
     /// Edited price, quantity and visibility per order id.
     drafts: HashMap<String, (u32, u32, bool)>,
-    /// The item being listed: (slug, variant, price, quantity).
-    listing: Option<(String, Option<&'static str>, u32, u32)>,
+    /// The item being listed: (slug, variant of the row, price, quantity, variant chosen here).
+    listing: Option<(String, Option<&'static str>, u32, u32, Option<String>)>,
     /// Order waiting for a second click to be deleted.
     confirm_delete: Option<String>,
     filter: String,
@@ -28,8 +28,9 @@ pub fn show(ui: &mut Ui, page: &mut Page, account: &Account, sellable: &[Sellabl
         "Your warframe.market orders and what you can list from your inventory.")).size(13.).color(MUTED));
     ui.add_space(6.);
     let state = account.state.lock().map(|state| (state.player.clone(), state.orders.clone(), state.busy, state.message.clone(), state.keyring,
-        state.catalog.iter().map(|(id, item)| (id.clone(), (item.slug.clone(), item.name(lang == Language::Pt).to_owned()))).collect::<HashMap<_, _>>()));
-    let Ok((player, orders, busy, message, keyring, names)) = state else { return };
+        state.catalog.iter().map(|(id, item)| (id.clone(), (item.slug.clone(), item.name(lang == Language::Pt).to_owned()))).collect::<HashMap<_, _>>(),
+        state.catalog.values().filter(|item| item.subtypes.len() > 1).map(|item| (item.slug.clone(), item.subtypes.clone())).collect::<Vec<_>>()));
+    let Ok((player, orders, busy, message, keyring, names, catalog_subtypes)) = state else { return };
     if let Some((error, text)) = message.filter(|(_, text)| !text.is_empty()) {
         ui.label(RichText::new(text).size(12.).color(if error { AMBER } else { TEAL }));
     }
@@ -42,9 +43,10 @@ pub fn show(ui: &mut Ui, page: &mut Page, account: &Account, sellable: &[Sellabl
                     my_orders(&mut columns[0], page, account, &orders, &names, busy, lang);
                 }
             }
+            let subtypes: HashMap<&str, &[String]> = catalog_subtypes.iter().map(|(slug, subtypes)| (slug.as_str(), subtypes.as_slice())).collect();
             let listed: Vec<(&str, Option<&str>)> = orders.iter().filter(|order| order.kind == "sell")
                 .filter_map(|order| names.get(&order.item_id).map(|(slug, _)| (slug.as_str(), order.subtype.as_deref()))).collect();
-            to_list(&mut columns[1], page, account, sellable, &listed, player.is_some() && !busy, lang);
+            to_list(&mut columns[1], page, account, sellable, &listed, &subtypes, player.is_some() && !busy, lang);
         });
     });
 }
@@ -113,7 +115,13 @@ fn my_orders(ui: &mut Ui, page: &mut Page, account: &Account, orders: &[MyOrder]
                 ui.add(egui::DragValue::new(&mut draft.1).range(1..=9999).prefix("×"));
                 ui.checkbox(&mut draft.2, lang.text("visível", "visible"));
                 let changed = *draft != (order.platinum, order.quantity, order.visible);
-                if ui.add_enabled(!busy && changed, egui::Button::new(lang.text("Salvar", "Save"))).clicked() {
+                // The market only takes quantities in whole lots.
+                let lot = order.per_trade.unwrap_or(1).max(1);
+                let whole = draft.1 % lot == 0;
+                if !whole {
+                    ui.label(RichText::new(format!("{} {lot}", lang.text("múltiplo de", "multiple of"))).size(10.).color(AMBER));
+                }
+                if ui.add_enabled(!busy && changed && whole, egui::Button::new(lang.text("Salvar", "Save"))).clicked() {
                     account.run(Action::Update { id: order.id.clone(), platinum: draft.0, quantity: draft.1, visible: draft.2 });
                 }
                 // The market closes whole lots.
@@ -138,7 +146,7 @@ fn my_orders(ui: &mut Ui, page: &mut Page, account: &Account, orders: &[MyOrder]
     });
 }
 
-fn to_list(ui: &mut Ui, page: &mut Page, account: &Account, sellable: &[Sellable], listed: &[(&str, Option<&str>)], can_list: bool, lang: Language) {
+fn to_list(ui: &mut Ui, page: &mut Page, account: &Account, sellable: &[Sellable], listed: &[(&str, Option<&str>)], subtypes: &HashMap<&str, &[String]>, can_list: bool, lang: Language) {
     block(ui, lang.text("Anunciar do inventário", "List from inventory"), |ui| {
         ui.label(RichText::new(lang.text("Itens negociáveis da conta, dos mais valiosos. O preço sugerido é a mediana das 5 ofertas de venda mais baratas.",
             "Tradable items in your account, most valuable first. The suggested price is the median of the 5 cheapest sell offers.")).size(11.).color(SOFT));
@@ -157,12 +165,12 @@ fn to_list(ui: &mut Ui, page: &mut Page, account: &Account, sellable: &[Sellable
                     if listed.iter().any(|(listed, subtype)| *listed == this.0 && (this.1.is_none() || *subtype == this.1)) {
                         ui.label(RichText::new(lang.text("anunciado", "listed")).size(11.).color(TEAL));
                     } else if ui.add_enabled(can_list, egui::Button::new(lang.text("Anunciar", "List"))).clicked() {
-                        page.listing = Some((slug.clone(), *variant, price.map_or(1, |price| price.round().max(1.) as u32), 1));
+                        page.listing = Some((slug.clone(), *variant, price.map_or(1, |price| price.round().max(1.) as u32), 1, variant.map(str::to_owned)));
                     }
                     ui.label(RichText::new(price.map_or("—".to_owned(), |price| format!("{} p", price.round()))).font(mono(12.)).color(TEAL));
                 });
             });
-            if let Some((_, _, platinum, count)) = page.listing.as_mut().filter(|(listing, listed_variant, ..)| listing == slug && listed_variant == variant) {
+            if let Some((_, _, platinum, count, chosen)) = page.listing.as_mut().filter(|(listing, listed_variant, ..)| listing == slug && listed_variant == variant) {
                 let mut publish = false;
                 let mut cancel = false;
                 ui.horizontal(|ui| {
@@ -173,11 +181,22 @@ fn to_list(ui: &mut Ui, page: &mut Page, account: &Account, sellable: &[Sellable
                     if max_rank.is_some() {
                         ui.label(RichText::new(lang.text("nível 0", "rank 0")).size(10.).color(SOFT));
                     }
-                    publish = ui.button(lang.text("Publicar", "Publish")).clicked();
+                    // Items the market splits in variants the inventory does not tell (fish sizes): the player picks.
+                    let options = subtypes.get(slug.as_str()).filter(|_| variant.is_none());
+                    if let Some(options) = options {
+                        egui::ComboBox::from_id_salt(("variante", slug.as_str())).width(110.)
+                            .selected_text(chosen.as_deref().map_or(lang.text("variante…", "variant…"), |subtype| crate::profile::subtype_label(subtype, lang)))
+                            .show_ui(ui, |ui| {
+                                for option in options.iter() {
+                                    ui.selectable_value(chosen, Some(option.clone()), crate::profile::subtype_label(option, lang));
+                                }
+                            });
+                    }
+                    publish = ui.add_enabled(options.is_none() || chosen.is_some(), egui::Button::new(lang.text("Publicar", "Publish"))).clicked();
                     cancel = ui.button(lang.text("Cancelar", "Cancel")).clicked();
                 });
                 if publish {
-                    account.run(Action::Create { slug: slug.clone(), platinum: *platinum, quantity: *count, rank: max_rank.map(|_| 0), subtype: variant.map(str::to_owned), visible: true });
+                    account.run(Action::Create { slug: slug.clone(), platinum: *platinum, quantity: *count, rank: max_rank.map(|_| 0), subtype: chosen.clone(), visible: true });
                 }
                 if publish || cancel {
                     page.listing = None;

@@ -1027,8 +1027,8 @@ fn gains_line(ui: &mut Ui, page: &FarmPage, lang: Language) {
     if pace.syncs == 0 {
         return;
     }
-    let real = pace.per_hour().map(|hour| format!(" · {} ≈ {}/h", lang.text("seu ritmo real", "your real pace"), compact(hour.round(), lang)))
-        .unwrap_or_else(|| lang.text(" · o ritmo real aparece a partir de 3 missões", " · the real pace shows after 3 missions").to_owned());
+    let real = pace.per_hour().map(|hour| format!(" · {} ≈ {}/h", lang.text("ritmo estimado pelo histórico", "pace estimated from history"), compact(hour.round(), lang)))
+        .unwrap_or_else(|| lang.text(" · o ritmo estimado aparece a partir de 3 missões", " · the estimated pace shows after 3 missions").to_owned());
     ui.label(RichText::new(format!("{} +{} {} {} {}{real}", lang.text("Você já coletou", "You collected"), lang.number(pace.total.max(0) as u64),
         lang.text("em", "in"), pace.syncs, lang.text("missões registradas", "recorded missions"))).size(13.).color(TEAL));
 }

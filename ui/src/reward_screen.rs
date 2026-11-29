@@ -55,15 +55,22 @@ pub fn ee_log() -> Option<PathBuf> {
 /// Follows EE.log from its current end and reports when a reward choice opens or closes. Handles
 /// the log being recreated when the game restarts. Never returns.
 pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Event)) -> ! {
-    let mut position = std::fs::metadata(path).map_or(0, |meta| meta.len());
+    use std::os::unix::fs::MetadataExt;
+    let identity = |meta: &std::fs::Metadata| (meta.dev(), meta.ino());
+    let start = std::fs::metadata(path).ok();
+    let mut position = start.as_ref().map_or(0, std::fs::Metadata::len);
+    let mut current = start.as_ref().map(identity);
     let mut pending = Vec::new();
     loop {
         std::thread::sleep(Duration::from_millis(100));
         let Ok(mut file) = File::open(path) else { continue };
-        let length = file.metadata().map_or(0, |meta| meta.len());
-        if length < position {
+        let Ok(meta) = file.metadata() else { continue };
+        let length = meta.len();
+        // A new file (the game restarted), even a longer one, is read from its start.
+        if length < position || current != Some(identity(&meta)) {
             position = 0;
             pending.clear();
+            current = Some(identity(&meta));
         }
         if length == position || file.seek(SeekFrom::Start(position)).is_err() {
             continue;
@@ -491,7 +498,21 @@ pub fn closest<'a>(read: &str, candidates: &'a [Candidate]) -> Option<(&'a str, 
     let words: Vec<&str> = best.text.split(' ').collect();
     let rival = scored.iter().any(|(other, other_score)| other.reward != best.reward && *other_score > score - AMBIGUOUS
         && !other.text.split(' ').all(|word| words.contains(&word)));
-    (!rival).then_some((best.reward.as_str(), score))
+    if rival {
+        return None;
+    }
+    // The words that tell the best apart from the next closest reward ("blade" vs "hilt") must
+    // be on the card, and read at least as well as the other reward's own words.
+    let evidence = |word: &str| (1. - distance_within(word, &read) as f32 / word.len().max(1) as f32).max(0.);
+    if let Some((next, _)) = scored.iter().filter(|(other, _)| other.reward != best.reward).max_by(|a, b| a.1.total_cmp(&b.1)) {
+        let theirs: Vec<&str> = next.text.split(' ').collect();
+        let ours = words.iter().filter(|word| !theirs.contains(word)).map(|word| evidence(word)).fold(f32::MAX, f32::min);
+        let others = theirs.iter().filter(|word| !words.contains(word)).map(|word| evidence(word)).fold(0., f32::max);
+        if ours != f32::MAX && (ours < 0.6 || ours < others) {
+            return None;
+        }
+    }
+    Some((best.reward.as_str(), score))
 }
 
 /// How close in similarity two different rewards may be before a read counts as ambiguous.
@@ -560,7 +581,7 @@ fn grid(found: &[f32], width: f32, usual: f32) -> (Vec<f32>, f32, bool) {
     let mut spacings = vec![usual];
     for (index, a) in found.iter().enumerate() {
         for b in &found[index + 1..] {
-            spacings.extend((1..=3).map(|k| (b - a).abs() / k as f32).filter(|spacing| *spacing > usual * 0.85 && *spacing < usual * 1.2));
+            spacings.extend((1..=3).map(|k| (b - a).abs() / k as f32).filter(|spacing| *spacing > usual * 0.85 && *spacing < usual * 1.35));
         }
     }
     let mut best: Option<((usize, f32, usize), Vec<f32>, f32)> = None;
@@ -642,5 +663,10 @@ mod tests {
         assert!(closest("ab", &candidates).is_none());
         let twins = [Candidate::new("Akstiletto Prime Barrel", "akstiletto prime barrel"), Candidate::new("Akstiletto Prime Receiver", "akstiletto prime receiver")];
         assert!(closest("Akstiletto Prime", &twins).is_none(), "two parts equally close: unknown");
+        let parts = [Candidate::new("Nikana Prime Blade", "nikana prime blade"), Candidate::new("Nikana Prime Hilt", "nikana prime hilt"),
+            Candidate::new("Forma Blueprint", "forma blueprint"), Candidate::new("Gram Prime Blueprint", "gram prime blueprint")];
+        assert_eq!(closest("Nikana Prime B1ade", &parts).unwrap().0, "nikana prime blade");
+        assert!(closest("Nikana Prime", &parts).is_none(), "the telling word is missing: unknown, not a guess");
+        assert!(closest("rme Blueprint", &parts).is_none(), "neither Forma nor Gram is on the card");
     }
 }
