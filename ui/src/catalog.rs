@@ -458,6 +458,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn downloaded_catalog_must_look_complete() {
+        assert!(valid_source(BUILT_IN));
+        assert!(!valid_source(br#"[{"uniqueName":"/Lotus/X","category":"Misc"}]"#));
+        assert!(!valid_source(b"<html>erro</html>"));
+    }
+
+    #[test]
     fn rank_comes_from_affinity_and_stops_at_the_cap() {
         assert_eq!(rank(899_999, 1000, 30), 29);
         assert_eq!(rank(900_000, 1000, 30), 30);
