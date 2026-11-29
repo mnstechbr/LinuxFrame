@@ -1,0 +1,193 @@
+{
+  "data_local": "2026-11-28",
+  "cpu": "Intel Core i7-11800H",
+  "tipo_de_build_rust": "release",
+  "casos": {
+    "compare": {
+      "modo": "compare",
+      "kernel": "7.3.6-300.fc45.x86_64",
+      "arquitetura": "x86_64",
+      "python": "3.15.2",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
+      "medicoes": {
+        "igual": {
+          "ids_snapshot": 4469,
+          "ids_referencia": 4469,
+          "diferencas": 0,
+          "medicoes": {
+            "python": {
+              "execucoes": 40,
+              "tempo_ms": {
+                "mediana": 52.361,
+                "p95": 60.952
+              },
+              "cpu_ms": {
+                "mediana": 51.004,
+                "p95": 59.023
+              },
+              "rss_max_kib": {
+                "mediana": 19576.0,
+                "p95": 19612
+              }
+            },
+            "rust": {
+              "execucoes": 40,
+              "tempo_ms": {
+                "mediana": 17.466,
+                "p95": 20.641
+              },
+              "cpu_ms": {
+                "mediana": 17.017,
+                "p95": 19.86
+              },
+              "rss_max_kib": {
+                "mediana": 16972.0,
+                "p95": 16972
+              }
+            }
+          }
+        },
+        "diferente": {
+          "ids_snapshot": 4469,
+          "ids_referencia": 4198,
+          "diferencas": 271,
+          "medicoes": {
+            "python": {
+              "execucoes": 40,
+              "tempo_ms": {
+                "mediana": 51.775,
+                "p95": 62.692
+              },
+              "cpu_ms": {
+                "mediana": 50.318,
+                "p95": 62.015
+              },
+              "rss_max_kib": {
+                "mediana": 19192.0,
+                "p95": 19264
+              }
+            },
+            "rust": {
+              "execucoes": 40,
+              "tempo_ms": {
+                "mediana": 16.399,
+                "p95": 18.779
+              },
+              "cpu_ms": {
+                "mediana": 15.859,
+                "p95": 17.778
+              },
+              "rss_max_kib": {
+                "mediana": 17356.0,
+                "p95": 17356
+              }
+            }
+          }
+        }
+      }
+    },
+    "probe": {
+      "modo": "probe",
+      "kernel": "7.3.6-300.fc45.x86_64",
+      "arquitetura": "x86_64",
+      "python": "3.15.2",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
+      "medicoes": {
+        "filas_detectadas": {
+          "python": "Leitores da resposta de sincronização: 2",
+          "rust": "Leitores da resposta de sincronização: 2"
+        },
+        "medicoes": {
+          "python": {
+            "execucoes": 25,
+            "tempo_ms": {
+              "mediana": 208.021,
+              "p95": 237.429
+            },
+            "cpu_ms": {
+              "mediana": 203.21,
+              "p95": 234.462
+            },
+            "rss_max_kib": {
+              "mediana": 27216,
+              "p95": 27280
+            }
+          },
+          "rust": {
+            "execucoes": 25,
+            "tempo_ms": {
+              "mediana": 28.948,
+              "p95": 32.218
+            },
+            "cpu_ms": {
+              "mediana": 28.294,
+              "p95": 31.247
+            },
+            "rss_max_kib": {
+              "mediana": 17100,
+              "p95": 17100
+            }
+          }
+        }
+      }
+    },
+    "live": {
+      "modo": "live",
+      "kernel": "7.3.6-300.fc45.x86_64",
+      "arquitetura": "x86_64",
+      "python": "3.15.2",
+      "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09) (Fedora 1.100.0-1.fc45)",
+      "medicoes": {
+        "sincronizacoes_python": 2,
+        "sincronizacoes_rust": 2,
+        "sincronizacoes_em_comum": 2,
+        "resultados": [
+          {
+            "ordem": 1,
+            "rust_menos_python_ms": -52.033,
+            "categorias_inventario": 42,
+            "registros_inventario": 4542,
+            "secoes_diferentes": [],
+            "alteracoes_iguais": true,
+            "variacoes": null
+          },
+          {
+            "ordem": 2,
+            "rust_menos_python_ms": -50.435,
+            "categorias_inventario": 42,
+            "registros_inventario": 4542,
+            "secoes_diferentes": [],
+            "alteracoes_iguais": true,
+            "variacoes": 0
+          }
+        ],
+        "monitoramento_em_espera": {
+          "python": {
+            "janela_s": 15.0,
+            "cpu_ms": 452.961,
+            "cpu_percentual": 3.02,
+            "rss_kib": 22180
+          },
+          "rust": {
+            "janela_s": 15.0,
+            "cpu_ms": 136.471,
+            "cpu_percentual": 0.91,
+            "rss_kib": 3920
+          }
+        },
+        "monitoramento_total": {
+          "python": {
+            "tempo_s": 57.153,
+            "cpu_ms": 4782.015,
+            "rss_max_kib": 37468
+          },
+          "rust": {
+            "tempo_s": 57.178,
+            "cpu_ms": 3559.317,
+            "rss_max_kib": 23116
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=LinuxFrame: grava o inventário do Warframe a cada sincronização (fim de missão, relé)
+
+[Service]
+ExecStart=%h/.local/bin/linuxframe --record
+Restart=on-failure
+RestartSec=30
+Nice=10
+
+[Install]
+WantedBy=default.target

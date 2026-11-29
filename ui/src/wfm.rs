@@ -1,0 +1,327 @@
+//! The player's warframe.market account: sign in, their orders, and listing items. Third-party
+//! apps can only sign in through the v1 flow (e-mail and password exchanged for a JWT); the
+//! password goes straight to warframe.market and is never stored. The JWT is kept in the
+//! system keyring (libsecret, through `secret-tool`). Requests run one at a time on a worker
+//! thread, spaced to respect the service's 3 requests per second.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    io::Write,
+    process::{Command, Stdio},
+    sync::{mpsc, Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+const API: &str = "https://api.warframe.market";
+const AGENT: &str = "LinuxFrame/0.1 (desktop inventory; +https://github.com/mnstechbr/LinuxFrame)";
+const SPACING: Duration = Duration::from_millis(400);
+/// Keyring attributes of the stored token.
+const SECRET: [&str; 4] = ["application", "linuxframe", "service", "warframe.market"];
+
+/// An item of the market catalog.
+#[derive(Clone, Debug, Deserialize, serde::Serialize)]
+pub struct CatalogItem {
+    pub id: String,
+    pub slug: String,
+    #[serde(rename = "gameRef", default)]
+    pub game_ref: String,
+    #[serde(default)]
+    i18n: HashMap<String, Names>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, serde::Serialize)]
+struct Names {
+    #[serde(default)]
+    name: String,
+}
+
+impl CatalogItem {
+    pub fn name(&self, portuguese: bool) -> &str {
+        let english = self.i18n.get("en").map_or(self.slug.as_str(), |names| names.name.as_str());
+        if portuguese { self.i18n.get("pt").map_or(english, |names| names.name.as_str()) } else { english }
+    }
+}
+
+/// One of the player's orders.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MyOrder {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub platinum: u32,
+    pub quantity: u32,
+    #[serde(default)]
+    pub rank: Option<u8>,
+    #[serde(default)]
+    pub subtype: Option<String>,
+    pub visible: bool,
+    #[serde(default)]
+    pub item_id: String,
+}
+
+pub enum Action {
+    SignIn { email: String, password: String },
+    SignOut,
+    Refresh,
+    Create { slug: String, platinum: u32, quantity: u32, rank: Option<u8>, visible: bool },
+    Update { id: String, platinum: u32, quantity: u32, visible: bool },
+    /// Records `quantity` as traded: a full close removes the order.
+    Close { id: String, quantity: u32 },
+    Delete { id: String },
+}
+
+#[derive(Default)]
+pub struct State {
+    /// In-game name of the signed-in player.
+    pub player: Option<String>,
+    pub orders: Vec<MyOrder>,
+    pub busy: bool,
+    /// Last result to show: (is error, text).
+    pub message: Option<(bool, String)>,
+    /// Market catalog by item id, and item id by game id (inventory id without the leading slash).
+    pub catalog: HashMap<String, CatalogItem>,
+    pub by_game: HashMap<String, String>,
+    /// Whether the token could be kept in the keyring.
+    pub keyring: bool,
+}
+
+pub struct Account {
+    pub state: Arc<Mutex<State>>,
+    send: mpsc::Sender<Action>,
+}
+
+impl Account {
+    pub fn new(ctx: &eframe::egui::Context) -> Self {
+        let state = Arc::new(Mutex::new(State { keyring: which_secret_tool(), ..State::default() }));
+        let (send, receive) = mpsc::channel();
+        let (shared, ctx) = (state.clone(), ctx.clone());
+        let _ = std::thread::Builder::new().name("warframe-market".into()).spawn(move || worker(&shared, &receive, &ctx));
+        Self { state, send }
+    }
+
+    pub fn run(&self, command: Action) {
+        if let Ok(mut state) = self.state.lock() {
+            state.busy = true;
+            state.message = None;
+        }
+        let _ = self.send.send(command);
+    }
+}
+
+fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+struct Client {
+    agent: ureq::Agent,
+    token: Option<String>,
+    last: Option<Instant>,
+}
+
+/// A request's outcome: the JSON body, or a message for the player.
+type Reply = Result<Value, String>;
+
+impl Client {
+    fn call(&mut self, method: &str, path: &str, body: Option<Value>) -> Reply {
+        if let Some(last) = self.last {
+            std::thread::sleep(SPACING.saturating_sub(last.elapsed()));
+        }
+        self.last = Some(Instant::now());
+        let url = format!("{API}{path}");
+        let mut request = ureq::http::Request::builder().method(method).uri(&url)
+            .header("User-Agent", AGENT).header("Accept", "application/json")
+            .header("Platform", "pc").header("Crossplay", "true").header("Language", "pt");
+        if let Some(token) = &self.token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let result = match body {
+            Some(body) => self.agent.run(request.header("Content-Type", "application/json").body(body.to_string()).map_err(|error| error.to_string())?),
+            None => self.agent.run(request.body(()).map_err(|error| error.to_string())?),
+        };
+        let mut response = result.map_err(|_| "Não foi possível conectar ao warframe.market.".to_owned())?;
+        let status = response.status().as_u16();
+        let value: Value = response.body_mut().with_config().limit(4 * 1024 * 1024).read_json().unwrap_or(Value::Null);
+        match status {
+            200..=299 => Ok(value),
+            401 => Err("Sessão do warframe.market expirada: entre de novo.".into()),
+            429 => Err("Muitas consultas ao warframe.market: tente em instantes.".into()),
+            _ => Err(format!("warframe.market recusou ({status}): {}", error_text(&value))),
+        }
+    }
+
+    /// v1 sign-in: the token comes back in the Authorization header.
+    fn sign_in(&mut self, email: &str, password: &str) -> Result<String, String> {
+        let request = ureq::http::Request::builder().method("POST").uri(format!("{API}/v1/auth/signin"))
+            .header("User-Agent", AGENT).header("Content-Type", "application/json").header("Accept", "application/json")
+            .header("Authorization", "JWT").header("Platform", "pc").header("Language", "en")
+            .body(json!({ "email": email, "password": password, "device_id": "linuxframe", "auth_type": "header" }).to_string())
+            .map_err(|error| error.to_string())?;
+        let mut response = self.agent.run(request).map_err(|_| "Não foi possível conectar ao warframe.market.".to_owned())?;
+        let status = response.status().as_u16();
+        let header = response.headers().get("authorization").and_then(|value| value.to_str().ok()).map(str::to_owned);
+        let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+        match (status, header) {
+            (200..=299, Some(header)) => header.split_whitespace().nth(1).map(str::to_owned).ok_or_else(|| "Resposta de login inesperada.".into()),
+            (400 | 401 | 403, _) => Err(format!("Login recusado: {}", error_text(&value))),
+            (status, _) => Err(format!("warframe.market recusou o login ({status}).")),
+        }
+    }
+}
+
+/// The error the service gave, in a short line (never echoes request data back).
+fn error_text(value: &Value) -> String {
+    let error = value.get("error").unwrap_or(value);
+    let text = match error {
+        Value::String(text) => text.clone(),
+        Value::Null => "sem detalhes".into(),
+        other => other.to_string(),
+    };
+    text.chars().take(200).collect()
+}
+
+fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::egui::Context) {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into();
+    let mut client = Client { agent, token: load_token(), last: None };
+    let done = |result: Result<String, String>| {
+        let mut state = lock(state);
+        state.busy = false;
+        state.message = Some(match result {
+            Ok(text) => (false, text),
+            Err(text) => (true, text),
+        });
+        ctx.request_repaint();
+    };
+    // The catalog maps item ids to names and inventory ids; then a saved session comes back.
+    match load_catalog(&mut client) {
+        Ok(items) => {
+            let mut state = lock(state);
+            state.by_game = items.values().map(|item| (item.game_ref.trim_start_matches('/').to_owned(), item.id.clone())).collect();
+            state.catalog = items;
+        }
+        Err(error) => done(Err(error)),
+    }
+    if client.token.is_some() {
+        let result = refresh(&mut client, state);
+        if result.is_err() {
+            client.token = None;
+        }
+        done(result.map(|()| String::new()));
+    } else {
+        lock(state).busy = false;
+    }
+    ctx.request_repaint();
+    for command in receive {
+        let result = match command {
+            Action::SignIn { email, password } => client.sign_in(&email, &password).and_then(|token| {
+                let kept = store_token(&token);
+                client.token = Some(token);
+                lock(state).keyring = kept;
+                refresh(&mut client, state).map(|()| "Conectado ao warframe.market.".into())
+            }),
+            Action::SignOut => {
+                client.token = None;
+                clear_token();
+                let mut shared = lock(state);
+                shared.player = None;
+                shared.orders.clear();
+                Ok("Você saiu do warframe.market.".into())
+            }
+            Action::Refresh => refresh(&mut client, state).map(|()| String::new()),
+            Action::Create { slug, platinum, quantity, rank, visible } => client.call("GET", &format!("/v2/item/{slug}"), None).and_then(|item| {
+                let data = &item["data"];
+                let mut body = json!({ "itemId": data["id"], "type": "sell", "platinum": platinum, "quantity": quantity, "visible": visible });
+                if data.get("maxRank").is_some_and(|rank| !rank.is_null()) {
+                    body["rank"] = json!(rank.unwrap_or(0));
+                }
+                if data["bulkTradable"].as_bool() == Some(true) {
+                    body["perTrade"] = json!(1);
+                }
+                // shortcut: the first subtype (relics "intact", parts "blueprint"); upgrade with a
+                // subtype picker if someone lists crafted or refined copies.
+                if let Some(subtype) = data["subtypes"].as_array().and_then(|subtypes| subtypes.first()) {
+                    body["subtype"] = subtype.clone();
+                }
+                client.call("POST", "/v2/order", Some(body))
+            }).and_then(|_| refresh(&mut client, state)).map(|()| "Oferta publicada.".into()),
+            Action::Update { id, platinum, quantity, visible } => client.call("PATCH", &format!("/v2/order/{id}"), Some(json!({ "platinum": platinum, "quantity": quantity, "visible": visible })))
+                .and_then(|_| refresh(&mut client, state)).map(|()| "Oferta atualizada.".into()),
+            Action::Close { id, quantity } => client.call("POST", &format!("/v2/order/{id}/close"), Some(json!({ "quantity": quantity })))
+                .and_then(|_| refresh(&mut client, state)).map(|()| "Venda registrada.".into()),
+            Action::Delete { id } => client.call("DELETE", &format!("/v2/order/{id}"), None)
+                .and_then(|_| refresh(&mut client, state)).map(|()| "Oferta excluída.".into()),
+        };
+        done(result);
+    }
+}
+
+/// Player name and orders.
+fn refresh(client: &mut Client, state: &Mutex<State>) -> Result<(), String> {
+    let me = client.call("GET", "/v2/me", None)?;
+    let orders = client.call("GET", "/v2/orders/my", None)?;
+    let orders: Vec<MyOrder> = serde_json::from_value(orders["data"].clone()).map_err(|_| "Resposta inesperada do warframe.market.".to_owned())?;
+    let mut state = lock(state);
+    state.player = me["data"]["ingameName"].as_str().map(str::to_owned);
+    state.orders = orders;
+    Ok(())
+}
+
+/// The market catalog, kept on disk and fetched again only when its version changes.
+fn load_catalog(client: &mut Client) -> Result<HashMap<String, CatalogItem>, String> {
+    let path = crate::home_cache().join("warframe-market-items.json");
+    let version = client.call("GET", "/v2/versions", None).ok().and_then(|value| value["data"]["collections"]["items"].as_str().map(str::to_owned));
+    let cached: Option<(String, Vec<CatalogItem>)> = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let items = match cached {
+        Some((tag, items)) if version.as_ref().is_none_or(|version| *version == tag) => items,
+        _ => {
+            let value = client.call("GET", "/v2/items", None)?;
+            let items: Vec<CatalogItem> = serde_json::from_value(value["data"].clone()).map_err(|_| "Catálogo do warframe.market inesperado.".to_owned())?;
+            if let Some(json) = version.and_then(|version| serde_json::to_vec(&(version, &items)).ok()) {
+                let _ = path.parent().map(std::fs::create_dir_all);
+                let _ = std::fs::write(&path, json);
+            }
+            items
+        }
+    };
+    Ok(items.into_iter().map(|item| (item.id.clone(), item)).collect())
+}
+
+fn which_secret_tool() -> bool {
+    Command::new("secret-tool").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
+}
+
+fn load_token() -> Option<String> {
+    let output = Command::new("secret-tool").arg("lookup").args(SECRET).stderr(Stdio::null()).output().ok()?;
+    let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (output.status.success() && !token.is_empty()).then_some(token)
+}
+
+fn store_token(token: &str) -> bool {
+    let child = Command::new("secret-tool").args(["store", "--label", "LinuxFrame: warframe.market"]).args(SECRET)
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let Ok(mut child) = child else { return false };
+    let written = child.stdin.take().is_some_and(|mut stdin| stdin.write_all(token.as_bytes()).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && written
+}
+
+fn clear_token() {
+    let _ = Command::new("secret-tool").arg("clear").args(SECRET).stderr(Stdio::null()).status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn orders_and_catalog_read_the_v2_shapes() {
+        let orders: Vec<MyOrder> = serde_json::from_str(r#"[{"id":"a","type":"sell","platinum":20,"quantity":2,"perTrade":1,"rank":0,"visible":true,"createdAt":"x","updatedAt":"y","itemId":"i"}]"#).unwrap();
+        assert_eq!(orders[0].platinum, 20);
+        assert_eq!(orders[0].item_id, "i");
+        let item: CatalogItem = serde_json::from_str(r#"{"id":"54aae292e7798909064f1575","slug":"secura_dual_cestra","gameRef":"/Lotus/Weapons/X","i18n":{"en":{"name":"Secura Dual Cestra"},"pt":{"name":"Cestras Duplas Secura"}}}"#).unwrap();
+        assert_eq!(item.name(true), "Cestras Duplas Secura");
+        assert_eq!(item.name(false), "Secura Dual Cestra");
+        assert_eq!(error_text(&json!({"error":{"inputs":{"platinum":"app.field.too_small"}}})), r#"{"inputs":{"platinum":"app.field.too_small"}}"#);
+    }
+}

@@ -1,0 +1,169 @@
+{
+  "_about": "Farm routes the drop tables do not cover, from community guides (2026 research). Keys: currency (credits, endo, platinum) or the item's English name in lowercase. phase: 0 early, 1 mid, 2 late, 3 endgame+. per_run + minutes give a pace; per_hour is a pace the guide states directly. Texts are [Portuguese, English].",
+  "credits": [
+    {"phase": 0, "place": ["Setores Sombrios", "Dark Sectors"], "how": ["Terra, Marte ou Ceres", "Earth, Mars or Ceres"], "per_run": 22500, "minutes": 4,
+     "steps": [["Vá a um Setor Sombrio (nó com ícone de clã) na Terra, em Marte ou em Ceres (ex.: Gabii).", "Go to a Dark Sector (node with a clan icon) on Earth, Mars or Ceres (e.g. Gabii)."],
+               ["Cada partida de 3 a 5 min paga cerca de 20 a 25 mil créditos de base.", "Each 3 to 5 min run pays about 20 to 25 thousand base credits."],
+               ["Faça como primeira missão do dia: o pagamento dobra para cerca de 48 a 50 mil.", "Make it your first mission of the day: the payout doubles to about 48 to 50 thousand."]],
+     "source": "https://noobly.xyz/warframe-how-to-farm-credits-quickly-over-100k-in-10-minutes-2026/"},
+    {"phase": 1, "place": ["O Índice (Netuno)", "The Index (Neptune)"], "how": ["Risco Alto ou Resistência", "High Risk or Endurance"], "per_run": 250000, "minutes": 4.5,
+     "steps": [["Vá para O Índice em Netuno, no modo Risco Alto ou Resistência.", "Go to The Index on Neptune, High Risk or Endurance."],
+               ["Cada rodada vencida (4 a 5 min) paga cerca de 250 mil créditos.", "Each round won (4 to 5 min) pays about 250 thousand credits."],
+               ["Junte booster de créditos, Bênção de Créditos do relé e um companheiro com Prosperous Retriever. Revenant ou Wukong deixam a partida segura.", "Stack a Credit Booster, a relay Credit Blessing and a companion with Prosperous Retriever. Revenant or Wukong keep it safe."]],
+     "source": "https://lfcarry.com/guides/warframe-credit-farming"},
+    {"phase": 2, "place": ["Profit-Taker (Orb Vallis)", "Profit-Taker (Orb Vallis)"], "how": ["chefe de Fortuna, com boosters", "Fortuna boss, boosted"], "per_run": 940000, "minutes": 5,
+     "steps": [["Requer Solaris United e Vox Solaris (Little Duck) no posto 5.", "Requires Solaris United and Vox Solaris (Little Duck) at rank 5."],
+               ["Derrote o Profit-Taker em Orb Vallis: com boosters, cerca de 940 mil créditos por partida de 5 min.", "Defeat the Profit-Taker in Orb Vallis: boosted, about 940 thousand credits per 5 min run."],
+               ["Use Chroma (o Effigy tem chance de dobrar créditos) e um companheiro com Prosperous Retriever.", "Use Chroma (Effigy may double credits) and a companion with Prosperous Retriever."]],
+     "source": "https://www.youtube.com/watch?v=kvVnHKgLbJU"},
+    {"phase": 2, "place": ["Railjack: Luan (Véu Proxima)", "Railjack: Luan (Veil Proxima)"], "how": ["Railjack de nível alto", "high-level Railjack"], "per_run": 150000,
+     "steps": [["Faça missões de Railjack de nível alto no Véu Proxima, como Luan.", "Play high-level Railjack missions in Veil Proxima, such as Luan."],
+               ["Cerca de 150 mil créditos de base por missão, com Endo e componentes.", "About 150 thousand base credits per mission, plus Endo and components."]],
+     "source": "https://www.reddit.com/r/Warframe/comments/1sij2el/best_way_to_earn_credits/"},
+    {"phase": 3, "place": ["Baús Legosite (1999)", "Legosite chests (1999)"], "how": ["Höllvania, com Chroma", "Höllvania, with Chroma"],
+     "steps": [["Farme os baús Legosite/Techrot de 1999 com Chroma e um companheiro com Resourceful Retriever.", "Farm the 1999 Legosite/Techrot chests with Chroma and a companion with Resourceful Retriever."],
+               ["Rende muitos créditos e Endo rápido; o valor depende do grupo e dos multiplicadores.", "Pays lots of credits and Endo fast; the amount depends on the squad and multipliers."]]},
+    {"phase": 3, "place": ["Caminho de Aço com Secura Lecta", "Steel Path with Secura Lecta"], "how": ["Sobrevivência, com Chroma", "Survival, with Chroma"],
+     "steps": [["Jogue Sobrevivência no Caminho de Aço com Chroma e a corpo a corpo Secura Lecta (créditos por abate).", "Play Steel Path Survival with Chroma and the Secura Lecta melee (credits per kill)."],
+               ["Escala muito com multiplicadores de créditos; exige build de alto investimento.", "Scales hard with credit multipliers; needs a high-investment build."]]}
+  ],
+  "endo": [
+    {"phase": 0, "place": ["Missões de recompensa de Deimos", "Deimos bounties"], "how": ["Deriva Cambion, nível baixo", "Cambion Drift, low level"], "per_hour": 3500,
+     "steps": [["Pegue missões de recompensa no Necralisk (Deimos), nível baixo.", "Take bounties at the Necralisk (Deimos), low level."],
+               ["Os guias estimam 2 a 5 mil de Endo por hora no início.", "Guides estimate 2 to 5 thousand Endo per hour early on."]],
+     "source": "https://gamesfuze.com/locations/warframe-what-are-the-best-endo-farms-best-loot-locations/"},
+    {"phase": 1, "place": ["Missões de recompensa nível 40-60", "Level 40-60 bounties"], "how": ["Cetus, Orb Vallis ou Deimos", "Cetus, Orb Vallis or Deimos"], "per_hour": 11500,
+     "steps": [["Faça missões de recompensa de nível 40 a 60 em Cetus, Orb Vallis ou Deimos.", "Do level 40 to 60 bounties in Cetus, Orb Vallis or Deimos."],
+               ["Os guias estimam 8 a 15 mil de Endo por hora.", "Guides estimate 8 to 15 thousand Endo per hour."]],
+     "source": "https://gamesfuze.com/locations/warframe-what-are-the-best-endo-farms-best-loot-locations/"},
+    {"phase": 1, "place": ["Assalto ao Santuário", "Sanctuary Onslaught"], "how": ["Simaris, Netuno", "Simaris, Neptune"], "per_hour": 4000,
+     "steps": [["Jogue Assalto ao Santuário (Cephalon Simaris).", "Play Sanctuary Onslaught (Cephalon Simaris)."],
+               ["Dissolva os mods repetidos que caem: 2 a 6 mil de Endo por hora no total.", "Dissolve the duplicate mods that drop: 2 to 6 thousand Endo per hour in total."]],
+     "source": "https://gamesfuze.com/locations/warframe-what-are-the-best-endo-farms-best-loot-locations/"},
+    {"phase": 2, "place": ["Arbitragens", "Arbitrations"], "how": ["alerta diário de Arbitragem", "daily Arbitration alert"], "per_hour": 11796,
+     "steps": [["Faça a Arbitragem ativa (missões sem fim são as melhores).", "Play the active Arbitration (endless missions are best)."],
+               ["O wiki cita cerca de 11.800 de Endo por hora.", "The wiki cites about 11,800 Endo per hour."]],
+     "source": "https://timesaver.gg/blog/where-to-farm-endo-warframe"},
+    {"phase": 2, "place": ["Railjack", "Railjack"], "how": ["missões de nível alto", "high-level missions"], "per_hour": 8000,
+     "steps": [["Faça missões de Railjack de nível alto (Véu Proxima).", "Play high-level Railjack missions (Veil Proxima)."],
+               ["Os guias estimam 6 a 10 mil de Endo por hora.", "Guides estimate 6 to 10 thousand Endo per hour."]],
+     "source": "https://www.thegamer.com/warframe-endo-farming-strategies-tips-tricks/"},
+    {"phase": 3, "place": ["Vodyanoi (Sedna)", "Vodyanoi (Sedna)"], "how": ["Arena de Rathuum, Caminho de Aço", "Rathuum arena, Steel Path"], "per_hour": 60000,
+     "steps": [["Jogue a arena Vodyanoi em Sedna no Caminho de Aço, com grupo.", "Play the Vodyanoi arena on Sedna in the Steel Path, with a squad."],
+               ["Com o grupo certo os guias citam cerca de 1.000 de Endo por minuto.", "With the right squad guides cite about 1,000 Endo per minute."],
+               ["Nekros, Khora ou Hydroid aumentam o que cai.", "Nekros, Khora or Hydroid increase the drops."]],
+     "source": "https://progametalk.com/warframe/resources/endo-farming/"}
+  ],
+  "platinum": [
+    {"phase": 0, "place": ["Vender o que sobra", "Sell what is left over"], "how": ["peças Prime e relíquias repetidas", "duplicate Prime parts and relics"],
+     "steps": [["Venda peças Prime e relíquias repetidas a outros jogadores (Warframe.market).", "Sell duplicate Prime parts and relics to other players (Warframe.market)."],
+               ["Você pode fazer tantas trocas por dia quanto o seu Mastery Rank (ex.: MR 15 = 15 trocas).", "You get as many trades a day as your Mastery Rank (e.g. MR 15 = 15 trades)."]],
+     "source": "https://www.highgroundgaming.com/how-to-get-platinum-in-warframe-free-paid-trade-farm/"},
+    {"phase": 1, "place": ["Abrir relíquias em fissuras", "Open relics in fissures"], "how": ["cerca de 15 partidas por hora", "about 15 runs per hour"], "per_hour": 115,
+     "steps": [["Abra relíquias em fissuras rápidas (Captura, Extermínio): velocidade vale mais que dano.", "Open relics in fast fissures (Capture, Exterminate): speed matters more than damage."],
+               ["Venda as peças e os conjuntos; um guia estima cerca de 115 de platina por hora.", "Sell the parts and sets; a guide estimates about 115 platinum per hour."]],
+     "source": "https://tzer0.github.io/warframe.html"},
+    {"phase": 2, "place": ["Caminho de Aço e Cascata do Void", "Steel Path and Void Cascade"], "how": ["arcanos e peças para vender", "arcanes and parts to sell"],
+     "steps": [["Farme arcanos e peças no Caminho de Aço e na Cascata do Void.", "Farm arcanes and parts in the Steel Path and Void Cascade."],
+               ["É onde está o dinheiro de longo prazo, segundo os guias de 2026.", "That is where the long-term money is, per the 2026 guides."]],
+     "source": "https://ggwtb.com/blog/warframe-best-farms-2026-the-most-efficient-platinum--endo--relic--and-arcane-farms"},
+    {"phase": 3, "place": ["Mods Requiem", "Requiem mods"], "how": ["Kuva/Lich, preço instável", "Kuva/Lich, unstable price"],
+     "steps": [["Farme mods Requiem e venda; uma atualização de março de 2026 facilitou o farm e os preços estão instáveis.", "Farm and sell Requiem mods; a March 2026 update made them easier to farm and prices are unstable."],
+               ["Confira o preço no Warframe.market antes de investir tempo.", "Check the price on Warframe.market before investing time."]],
+     "source": "https://ggwtb.com/blog/warframe-best-farms-2026-the-most-efficient-platinum--endo--relic--and-arcane-farms"}
+  ],
+  "argon crystal": [
+    {"phase": 2, "place": ["Ani (Void)", "Ani (Void)"], "how": ["Sobrevivência, jazidas de Argônio", "Survival, Argon Pegmatite deposits"],
+     "steps": [["Vá para Ani (Void), a Sobrevivência de nível mais baixo do Void.", "Go to Ani (Void), the lowest-level Survival in the Void."],
+               ["Quebre as jazidas de Argon Pegmatite e mate inimigos: só o Void tem Cristal de Argônio.", "Mine the Argon Pegmatite deposits and kill enemies: only the Void has Argon Crystals."],
+               ["Os cristais se desfazem com o tempo: farme só quando for usar.", "The crystals decay over time: farm only when you will use them."]],
+     "source": "https://primagames.com/tips/how-to-farm-argon-crystals-in-warframe"}
+  ],
+  "orokin cell": [
+    {"phase": 1, "place": ["Draco (Ceres)", "Draco (Ceres)"], "how": ["Interceptação, recurso de Ceres", "Interception, Ceres resource"],
+     "steps": [["Vá para Draco (Ceres) e mate inimigos: a Célula Orokin é recurso raro de Ceres.", "Go to Draco (Ceres) and kill enemies: Orokin Cell is a rare Ceres resource."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"},
+    {"phase": 2, "place": ["Lephantis (Derelito Orokin)", "Lephantis (Orokin Derelict)"], "how": ["Assassinato, chave do Derelito", "Assassination, Derelict key"],
+     "steps": [["Faça o Assassinato do Lephantis no Derelito Orokin (precisa de chave).", "Do the Lephantis Assassination in the Orokin Derelict (needs a key)."]],
+     "source": "https://stats.bungie.net/en/Forums/Post/192539359?page=0"}
+  ],
+  "tellurium": [
+    {"phase": 1, "place": ["Ophelia (Urano)", "Ophelia (Uranus)"], "how": ["Sobrevivência", "Survival"],
+     "steps": [["Vá para Ophelia (Urano), Sobrevivência.", "Go to Ophelia (Uranus), Survival."],
+               ["Também rende Plastídeos, Pacotes de Polímero e Gálio.", "Also yields Plastids, Polymer Bundles and Gallium."]],
+     "source": "https://shacknews.com/article/140920/best-tellurium-farm-warframe"},
+    {"phase": 1, "place": ["Salacia (Netuno)", "Salacia (Neptune)"], "how": ["Archwing", "Archwing"],
+     "steps": [["Jogue a missão de Archwing em Salacia (Netuno).", "Play the Archwing mission at Salacia (Neptune)."]],
+     "source": "https://dotesports.com/warframe/news/warframe-best-tellurium-farm"}
+  ],
+  "neurodes": [
+    {"phase": 1, "place": ["Magnacidium (Deimos)", "Magnacidium (Deimos)"], "how": ["Deimos", "Deimos"],
+     "steps": [["Vá para Magnacidium (Deimos) e mate inimigos.", "Go to Magnacidium (Deimos) and kill enemies."]],
+     "source": "https://www.gameskinny.com/tips/best-places-to-farm-neurodes-in-warframe/"},
+    {"phase": 2, "place": ["Lephantis (Derelito Orokin)", "Lephantis (Orokin Derelict)"], "how": ["Assassinato, rende mais", "Assassination, yields the most"],
+     "steps": [["Faça o Assassinato do Lephantis no Derelito Orokin: é o que mais rende Neurodos.", "Do the Lephantis Assassination in the Orokin Derelict: it yields the most Neurodes."]],
+     "source": "https://www.gameskinny.com/tips/best-places-to-farm-neurodes-in-warframe/"}
+  ],
+  "neural sensors": [
+    {"phase": 1, "place": ["Io (Júpiter)", "Io (Jupiter)"], "how": ["Defesa", "Defense"],
+     "steps": [["Vá para Io (Júpiter) e mate inimigos: Sensores Neurais são recurso raro de Júpiter.", "Go to Io (Jupiter) and kill enemies: Neural Sensors are a rare Jupiter resource."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"},
+    {"phase": 1, "place": ["Themisto (Júpiter)", "Themisto (Jupiter)"], "how": ["Assassinato", "Assassination"],
+     "steps": [["Faça o Assassinato em Themisto (Júpiter).", "Do the Assassination at Themisto (Jupiter)."]],
+     "source": "https://stats.bungie.net/en/Forums/Post/192539359?page=0"}
+  ],
+  "control module": [
+    {"phase": 1, "place": ["Psamanthe (Netuno)", "Psamanthe (Neptune)"], "how": ["Assassinato da Hyena", "Hyena Assassination"],
+     "steps": [["Faça o Assassinato da Hyena em Psamanthe (Netuno).", "Do the Hyena Assassination at Psamanthe (Neptune)."]],
+     "source": "https://primagames.com/tips/warframe-where-to-farm-control-modules"},
+    {"phase": 1, "place": ["Naamah (Europa)", "Naamah (Europa)"], "how": ["Assassinato dos Raptors", "Raptors Assassination"],
+     "steps": [["Faça o Assassinato dos Raptors em Naamah (Europa).", "Do the Raptors Assassination at Naamah (Europa)."]],
+     "source": "https://primagames.com/tips/warframe-where-to-farm-control-modules"},
+    {"phase": 2, "place": ["Void", "Void"], "how": ["chance maior de drop", "higher drop chance"],
+     "steps": [["Jogue no Void: o Módulo de Controle cai com mais frequência lá.", "Play in the Void: Control Modules drop more often there."]],
+     "source": "https://wiki.warframe.com/Control_Module"}
+  ],
+  "gallium": [
+    {"phase": 0, "place": ["Guerra (Marte)", "War (Mars)"], "how": ["Assassinato do Lech Kril", "Lieutenant Lech Kril Assassination"],
+     "steps": [["Faça o Assassinato do Tenente Lech Kril em Guerra (Marte).", "Do the Lieutenant Lech Kril Assassination at War (Mars)."]],
+     "source": "https://wiki.warframe.com/Gallium"},
+    {"phase": 1, "place": ["Ophelia (Urano)", "Ophelia (Uranus)"], "how": ["Sobrevivência, vários recursos", "Survival, several resources"],
+     "steps": [["Vá para Ophelia (Urano), Sobrevivência: rende Gálio, Plastídeos, Polímero e Telúrio.", "Go to Ophelia (Uranus), Survival: yields Gallium, Plastids, Polymer and Tellurium."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"}
+  ],
+  "morphics": [
+    {"phase": 0, "place": ["Wahiba (Marte)", "Wahiba (Mars)"], "how": ["recurso raro de Marte", "rare Mars resource"],
+     "steps": [["Vá para Wahiba (Marte) e mate inimigos.", "Go to Wahiba (Mars) and kill enemies."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"},
+    {"phase": 2, "place": ["Hieracon (Plutão)", "Hieracon (Pluto)"], "how": ["Escavação, +35% de recursos", "Excavation, +35% resources"],
+     "steps": [["Vá para Hieracon (Plutão), Escavação: o nó dá +35% de recursos.", "Go to Hieracon (Pluto), Excavation: the node gives +35% resources."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"}
+  ],
+  "oxium": [
+    {"phase": 1, "place": ["Baal (Europa)", "Baal (Europa)"], "how": ["Ospreys de Oxium", "Oxium Ospreys"],
+     "steps": [["Vá para Baal (Europa) e destrua os Ospreys de Oxium: só eles soltam Oxium.", "Go to Baal (Europa) and destroy Oxium Ospreys: only they drop Oxium."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"},
+    {"phase": 2, "place": ["Cerberus (Plutão)", "Cerberus (Pluto)"], "how": ["Interceptação, ≈400 por partida", "Interception, ≈400 per run"], "per_run": 400,
+     "steps": [["Vá para Cerberus (Plutão): um jogador relata cerca de 400 de Oxium por partida.", "Go to Cerberus (Pluto): a player reports about 400 Oxium per run."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"}
+  ],
+  "cryotic": [
+    {"phase": 0, "place": ["Qualquer Escavação", "Any Excavation"], "how": ["escavadoras", "excavators"],
+     "steps": [["Jogue qualquer Escavação: cada escavadora completa dá Criótico.", "Play any Excavation: every finished excavator gives Cryotic."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"},
+    {"phase": 2, "place": ["Hieracon (Plutão)", "Hieracon (Pluto)"], "how": ["Escavação, relíquias Neo e Axi", "Excavation, Neo and Axi relics"],
+     "steps": [["Vá para Hieracon (Plutão), Escavação: Criótico e chance de relíquias Neo e Axi.", "Go to Hieracon (Pluto), Excavation: Cryotic plus a chance at Neo and Axi relics."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"}
+  ],
+  "nitain extract": [
+    {"phase": 1, "place": ["Nightwave", "Nightwave"], "how": ["loja de Créditos de Nightwave", "Nightwave Cred offerings"],
+     "steps": [["Complete atos da Nightwave e troque os créditos de Nightwave por Extrato de Nitain.", "Complete Nightwave acts and trade Nightwave Creds for Nitain Extract."],
+               ["Missões de recompensa dão Nitain só às vezes (≈4,7% na etapa 4).", "Bounties give Nitain only sometimes (≈4.7% at stage 4)."]],
+     "source": "https://www.gamepressure.com/warframe-game-guide-and-walkthrough/resources/zbadea"}
+  ],
+  "plastids": [
+    {"phase": 1, "place": ["Ophelia (Urano)", "Ophelia (Uranus)"], "how": ["Sobrevivência, vários recursos", "Survival, several resources"],
+     "steps": [["Vá para Ophelia (Urano), Sobrevivência: rende Plastídeos, Polímero, Gálio e Telúrio.", "Go to Ophelia (Uranus), Survival: yields Plastids, Polymer, Gallium and Tellurium."]],
+     "source": "https://forums.warframe.com/topic/383643-farming-guide-for-old-and-new-players"}
+  ]
+}

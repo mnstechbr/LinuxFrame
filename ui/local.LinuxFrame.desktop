@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=LinuxFrame
+Comment=Warframe inventory companion
+Comment[pt_BR]=Assistente de inventário para Warframe
+Exec=linuxframe
+Icon=linuxframe
+StartupWMClass=local.LinuxFrame
+Categories=Game;
+Terminal=false
