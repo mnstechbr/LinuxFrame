@@ -586,6 +586,21 @@ impl LinuxFrame {
                 ui.label(RichText::new(value).color(INK));
             });
         };
+        // Version: this build against the latest release on GitHub.
+        let update = feedback::update(ui.ctx());
+        section(ui, lang.text("Versão", "Version"), &mut |ui| {
+            line(ui, "LinuxFrame", env!("CARGO_PKG_VERSION").to_owned());
+            let (text, color) = match &update {
+                feedback::Update::Checking => (lang.text("Verificando se há versão nova…", "Checking for a new version…").to_owned(), MUTED),
+                feedback::Update::Current => (lang.text("Você está na versão mais recente.", "You have the latest version.").to_owned(), TEAL),
+                feedback::Update::Newer(tag) => (format!("{} {tag}", lang.text("Nova versão disponível:", "New version available:")), AMBER),
+                feedback::Update::Unknown => (lang.text("Não foi possível verificar a versão mais recente.", "Could not check for the latest version.").to_owned(), MUTED),
+            };
+            ui.label(RichText::new(text).color(color));
+            if matches!(update, feedback::Update::Newer(_)) {
+                ui.hyperlink_to(lang.text("Baixar no GitHub", "Download on GitHub"), format!("{}/releases/latest", feedback::REPOSITORY));
+            }
+        });
         // Sync: who follows the game and when the inventory last changed.
         let live = self.live.lock().map(|live| live.clone()).unwrap_or(Live::Off);
         let synced = self.synced.and_then(|time| moment_text(time, lang));

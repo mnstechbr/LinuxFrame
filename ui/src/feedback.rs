@@ -67,8 +67,63 @@ pub fn dialog(ctx: &egui::Context, draft: &mut Option<String>, environment: &str
     }
 }
 
+/// What the release check found.
+#[derive(Clone, PartialEq)]
+pub enum Update {
+    Checking,
+    Current,
+    /// A newer published version (its tag).
+    Newer(String),
+    /// The check could not be made (offline, repository private, nothing published).
+    Unknown,
+}
+
+/// Latest published release compared with this build, checked once per run in the background.
+pub fn update(ctx: &egui::Context) -> Update {
+    use std::sync::{Arc, Mutex, OnceLock};
+    static STATE: OnceLock<Arc<Mutex<Update>>> = OnceLock::new();
+    let state = STATE.get_or_init(|| {
+        let state = Arc::new(Mutex::new(Update::Checking));
+        let (shared, ctx) = (state.clone(), ctx.clone());
+        let _ = std::thread::Builder::new().name("versao".into()).spawn(move || {
+            let found = latest_tag().map_or(Update::Unknown, |tag| {
+                if newer(&tag, env!("CARGO_PKG_VERSION")) { Update::Newer(tag) } else { Update::Current }
+            });
+            if let Ok(mut state) = shared.lock() {
+                *state = found;
+            }
+            ctx.request_repaint();
+        });
+        state
+    });
+    state.lock().map_or(Update::Unknown, |state| state.clone())
+}
+
+fn latest_tag() -> Option<String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(8))).build().into();
+    let api = REPOSITORY.replace("https://github.com/", "https://api.github.com/repos/");
+    let mut response = agent.get(format!("{api}/releases/latest"))
+        .header("User-Agent", "LinuxFrame/0.1 (update check)").header("Accept", "application/vnd.github+json").call().ok()?;
+    let value: serde_json::Value = response.body_mut().read_json().ok()?;
+    value["tag_name"].as_str().map(str::to_owned)
+}
+
+/// Whether release tag `tag` ("v0.2.0") is newer than `version` ("0.1.0").
+fn newer(tag: &str, version: &str) -> bool {
+    let parts = |text: &str| -> Vec<u64> { text.trim_start_matches('v').split('.').map(|part| part.parse().unwrap_or(0)).collect() };
+    parts(tag) > parts(version)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn release_tags_compare_by_number() {
+        assert!(super::newer("v0.10.0", "0.9.3"));
+        assert!(super::newer("v0.1.1", "0.1.0"));
+        assert!(!super::newer("v0.1.0", "0.1.0"));
+        assert!(!super::newer("v0.0.9", "0.1.0"));
+    }
+
     use super::*;
 
     #[test]
