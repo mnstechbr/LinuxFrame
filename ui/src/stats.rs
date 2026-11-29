@@ -65,6 +65,9 @@ pub fn show(ui: &mut Ui, data: &Data, lang: Language, when: impl Fn(i64) -> Stri
     if let Some(first) = data.syncs.first() {
         ui.label(RichText::new(format!("{} {} {}", lang.number(data.syncs.len() as u64),
             lang.text("sincronizações gravadas desde", "syncs recorded since"), when(first.time))).size(13.).color(MUTED));
+    } else {
+        ui.label(RichText::new(lang.text("Aguardando a primeira sincronização: abra o Warframe com o coletor ligado e termine uma missão.",
+            "Waiting for the first sync: start Warframe with the recorder on and finish a mission.")).size(13.).color(AMBER));
     }
     ui.add_space(6.);
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {

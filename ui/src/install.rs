@@ -30,7 +30,7 @@ pub fn install(inventory: Option<&Path>, art_dir: Option<&Path>) -> Result<(), B
 
     let desktop = data.join("applications").join(DESKTOP_ID);
     fs::create_dir_all(desktop.parent().ok_or("caminho inválido")?)?;
-    fs::write(&desktop, include_str!("../local.LinuxFrame.desktop").replace("Exec=linuxframe", &format!("Exec={}", bin.display())))?;
+    fs::write(&desktop, include_str!("../local.LinuxFrame.desktop").replace("Exec=linuxframe", &format!("Exec={}", exec_quote(&bin.display().to_string()))))?;
     println!("Menu: {}", desktop.display());
 
     // Data the app already used from other places carries over, without replacing anything.
@@ -60,4 +60,26 @@ pub fn install(inventory: Option<&Path>, art_dir: Option<&Path>) -> Result<(), B
     }
     println!("\nPronto: abra o LinuxFrame pelo menu de aplicativos.");
     Ok(())
+}
+
+/// A path as one desktop-entry Exec argument: quoted, with `"`, `` ` ``, `$` and `\\` escaped.
+fn exec_quote(path: &str) -> String {
+    let mut quoted = String::from('"');
+    for char in path.chars() {
+        if matches!(char, '"' | '`' | '$' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(char);
+    }
+    quoted.push('"');
+    quoted
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn exec_path_with_spaces_stays_one_argument() {
+        assert_eq!(super::exec_quote("/home/a b/.local/bin/linuxframe"), "\"/home/a b/.local/bin/linuxframe\"");
+        assert_eq!(super::exec_quote("/x/$y"), "\"/x/\\$y\"");
+    }
 }

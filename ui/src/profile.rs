@@ -825,11 +825,14 @@ fn listing_name(listing: &Listing, lang: Language) -> &str {
     lang.text(&listing.name, listing.english_name.as_deref().unwrap_or(&listing.name))
 }
 
+/// warframe.market's relic subtypes, by refinement level.
+pub const RELIC_SUBTYPES: [&str; 4] = ["intact", "exceptional", "flawless", "radiant"];
+
 fn refinement(index: usize, lang: Language) -> &'static str {
     lang.text(REFINEMENTS[index].1, ["Intact", "Exceptional", "Flawless", "Radiant"][index])
 }
 
-fn subtype_label(subtype: &str, lang: Language) -> &str {
+pub fn subtype_label(subtype: &str, lang: Language) -> &str {
     match subtype {
         "intact" => refinement(0, lang),
         "exceptional" => refinement(1, lang),

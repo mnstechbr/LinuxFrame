@@ -20,7 +20,8 @@ const INTERVAL: Duration = Duration::from_millis(1200);
 
 pub struct Pricing {
     send: Sender<Vec<Query>>,
-    receive: Receiver<(String, Price)>,
+    /// Fetched prices; `None` when the fetch failed and the cached price stays.
+    receive: Receiver<(String, Option<Price>)>,
     pub prices: HashMap<String, Price>,
     /// Items in the current round and how many of them were fetched.
     pub round: (usize, usize),
@@ -74,7 +75,7 @@ impl Pricing {
                     Ok(orders) => {
                         let price = estimate(&orders, now());
                         let _ = history.save_price(query.slug(), price);
-                        if reply.send((query.slug().to_owned(), price)).is_err() {
+                        if reply.send((query.slug().to_owned(), Some(price))).is_err() {
                             return;
                         }
                         ctx.request_repaint();
@@ -83,11 +84,15 @@ impl Pricing {
                         queue.push(query);
                         std::thread::sleep(Duration::from_secs(30));
                     }
-                    Err(_) => {
-                        // Unavailable items are marked as fetched so a round does not retry them.
+                    Err(MarketError::InvalidItem | MarketError::Http(404)) => {
+                        // Items the market does not have are marked as fetched so a round does not retry them.
                         let price = Price { sell: None, buy: None, fetched: now() };
                         let _ = history.save_price(query.slug(), price);
-                        let _ = reply.send((query.slug().to_owned(), price));
+                        let _ = reply.send((query.slug().to_owned(), Some(price)));
+                    }
+                    Err(_) => {
+                        // Offline or a server error: the last good price stays and is tried again next round.
+                        let _ = reply.send((query.slug().to_owned(), None));
                     }
                 }
             }
@@ -108,7 +113,9 @@ impl Pricing {
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Ok((slug, price)) = self.receive.try_recv() {
-            self.prices.insert(slug, price);
+            if let Some(price) = price {
+                self.prices.insert(slug, price);
+            }
             self.round.1 = (self.round.1 + 1).min(self.round.0);
             changed = true;
         }

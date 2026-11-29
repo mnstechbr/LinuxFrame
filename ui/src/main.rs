@@ -251,6 +251,10 @@ fn update_catalog(database: PathBuf, ctx: Context) -> std::sync::mpsc::Receiver<
             request = request.header("If-None-Match", etag);
         }
         match request.call() {
+            // Not modified: the saved copy is current.
+            Ok(response) if response.status() == 304 => {
+                let _ = history.touch_document(CATALOG_DOCUMENT, now);
+            }
             Ok(mut response) => {
                 let etag = response.headers().get("etag").and_then(|value| value.to_str().ok()).map(str::to_owned);
                 let Ok(body) = response.body_mut().with_config().limit(32 * 1024 * 1024).read_to_vec() else { return };
@@ -258,9 +262,6 @@ fn update_catalog(database: PathBuf, ctx: Context) -> std::sync::mpsc::Receiver<
                     let _ = send.send(body);
                     ctx.request_repaint();
                 }
-            }
-            Err(ureq::Error::StatusCode(304)) => {
-                let _ = history.touch_document(CATALOG_DOCUMENT, now);
             }
             Err(_) => {}
         }
@@ -548,8 +549,14 @@ impl LinuxFrame {
             let Presence::Owned(quantity) = item.status else { return None };
             let query = market_query(item)?;
             let max_rank = profile::data().ok()?.listing(item).into_iter().find(|listing| listing.slug == query.slug()).and_then(|listing| listing.max_rank);
-            Some((item.name.clone(), quantity, self.pricing.prices.get(query.slug()).and_then(|price| price.sell), query.slug().to_owned(), max_rank))
-        }).collect();
+            let price = self.pricing.prices.get(query.slug()).and_then(|price| price.sell);
+            // Relics are listed per refinement the account holds; the price is the intact one's.
+            let refined: Vec<market_view::Sellable> = item.refinements.iter().filter_map(|(level, presence)| match presence {
+                Presence::Owned(count) if *count > 0 => Some((item.name.clone(), *count, price.filter(|_| *level == 0), query.slug().to_owned(), max_rank, profile::RELIC_SUBTYPES.get(*level).copied())),
+                _ => None,
+            }).collect();
+            Some(if refined.is_empty() { vec![(item.name.clone(), quantity, price, query.slug().to_owned(), max_rank, None)] } else { refined })
+        }).flatten().collect();
         sellable.sort_by(|a, b| b.2.unwrap_or_default().total_cmp(&a.2.unwrap_or_default()).then_with(|| a.0.cmp(&b.0)));
         market_view::show(ui, &mut self.market_page, account, &sellable, self.language);
     }
@@ -693,7 +700,10 @@ impl LinuxFrame {
         });
         if clear {
             if let Ok(entries) = std::fs::read_dir(&self.art_dir) {
-                for entry in entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file())) {
+                // Only images: the folder may be one the player chose with --art-dir.
+                let image = |path: &Path| path.extension().and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| ["png", "jpg", "jpeg", "webp"].contains(&extension.to_ascii_lowercase().as_str()));
+                for entry in entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()) && image(&entry.path())) {
                     let _ = std::fs::remove_file(entry.path());
                 }
             }
@@ -708,6 +718,9 @@ impl LinuxFrame {
         section(ui, lang.text("Assistente de recompensas", "Reward assistant"), &mut |ui| {
             line(ui, "Tesseract:", if ocr { lang.text("instalado", "installed") } else { lang.text("não encontrado (sudo dnf install tesseract)", "not found (sudo dnf install tesseract)") }.to_owned());
             line(ui, lang.text("Nomes em português:", "Portuguese names:"), if portuguese { lang.text("sim", "yes") } else { lang.text("não (sudo dnf install tesseract-langpack-por)", "no (sudo dnf install tesseract-langpack-por)") }.to_owned());
+            let watching = overlay::WATCHING.load(std::sync::atomic::Ordering::Relaxed);
+            line(ui, lang.text("Monitorando:", "Watching:"), if watching { lang.text("sim, a faixa abre na escolha de recompensas", "yes, the strip opens at the reward choice") }
+                else { lang.text("ainda não; aguardando o EE.log", "not yet; waiting for EE.log") }.to_owned());
             line(ui, "EE.log:", log.as_ref().map_or_else(|| lang.text("não encontrado; abra o Warframe pelo Steam uma vez", "not found; start Warframe from Steam once").to_owned(), |path| path.display().to_string()));
         });
     }

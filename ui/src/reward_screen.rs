@@ -484,10 +484,18 @@ pub fn closest<'a>(read: &str, candidates: &'a [Candidate]) -> Option<(&'a str, 
     if read.len() < 4 {
         return None;
     }
-    candidates.iter().map(|candidate| (candidate, similarity(&candidate.text, &read)))
-        .max_by(|a, b| a.1.total_cmp(&b.1).then(a.0.text.len().cmp(&b.0.text.len())))
-        .map(|(candidate, score)| (candidate.reward.as_str(), score))
+    let scored: Vec<(&Candidate, f32)> = candidates.iter().map(|candidate| (candidate, similarity(&candidate.text, &read))).collect();
+    let (best, score) = scored.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1).then(a.0.text.len().cmp(&b.0.text.len())))?;
+    // Another reward almost as close makes the read ambiguous, unless its name is just a shorter
+    // form of the best one ("Hydroid Prime Blueprint" inside "Hydroid Prime Chassis Blueprint").
+    let words: Vec<&str> = best.text.split(' ').collect();
+    let rival = scored.iter().any(|(other, other_score)| other.reward != best.reward && *other_score > score - AMBIGUOUS
+        && !other.text.split(' ').all(|word| words.contains(&word)));
+    (!rival).then_some((best.reward.as_str(), score))
 }
+
+/// How close in similarity two different rewards may be before a read counts as ambiguous.
+const AMBIGUOUS: f32 = 0.05;
 
 /// Minimum similarity to trust a name.
 const TRUST: f32 = 0.7;
@@ -500,7 +508,7 @@ pub struct Reading {
 }
 
 /// Reads the reward cards in the game's order, wherever they are and however many (1–4).
-/// Cards whose name is uncertain are left out.
+/// A card whose name is uncertain keeps its place with an empty reward.
 pub fn read_rewards(image: &RgbImage, ocr: &mut Ocr, candidates: &[Candidate]) -> Vec<Reading> {
     let (band, scale) = band(image);
     let words = ocr.words(&ink(&band, None));
@@ -519,7 +527,7 @@ pub fn read_rewards(image: &RgbImage, ocr: &mut Ocr, candidates: &[Candidate]) -
     }).collect();
     let centers = grid(&groups.iter().map(|(left, right)| (left + right) / 2.).collect::<Vec<_>>(), band.width() as f32, CARD * image.height() as f32 * scale);
     let spacing = centers.windows(2).map(|pair| pair[1] - pair[0]).next().unwrap_or(CARD * image.height() as f32 * scale);
-    centers.into_iter().enumerate().filter_map(|(index, center)| {
+    let mut readings = centers.into_iter().enumerate().map(|(index, center)| {
         let (from, to) = if centers_fit(&groups, center, spacing) {
             ((center - spacing / 2.).max(0.) as u32, ((center + spacing / 2.) as u32).min(band.width()))
         } else {
@@ -531,8 +539,14 @@ pub fn read_rewards(image: &RgbImage, ocr: &mut Ocr, candidates: &[Candidate]) -
         if debug.is_some() {
             eprintln!("{:.0}: {text:?} -> {found:?} (cor {color:?})", center / scale);
         }
-        found.filter(|(_, score)| *score >= TRUST).map(|(reward, _)| Reading { reward: reward.to_owned(), center: center / scale })
-    }).collect()
+        let reward = found.filter(|(_, score)| *score >= TRUST).map_or_else(String::new, |(reward, _)| reward.to_owned());
+        Reading { reward, center: center / scale }
+    }).collect::<Vec<_>>();
+    // The game shows at most 4 cards: with more groups, the unread ones are noise.
+    if readings.len() > 4 {
+        readings.retain(|reading| !reading.reward.is_empty());
+    }
+    readings
 }
 
 /// Card centers on the game's grid: `count` cards centered in `width`, `spacing` apart, where
@@ -599,5 +613,7 @@ mod tests {
         assert_eq!(closest("Diagrama: Chassi do Hydroid Prime", &candidates).unwrap().0, "hydroid prime chassis blueprint", "other word order");
         assert_eq!(closest("Hydroid Prime: Chássi\n(Diagrama)", &candidates).unwrap().0, "hydroid prime chassis blueprint");
         assert!(closest("ab", &candidates).is_none());
+        let twins = [Candidate::new("Akstiletto Prime Barrel", "akstiletto prime barrel"), Candidate::new("Akstiletto Prime Receiver", "akstiletto prime receiver")];
+        assert!(closest("Akstiletto Prime", &twins).is_none(), "two parts equally close: unknown");
     }
 }

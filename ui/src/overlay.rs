@@ -41,7 +41,8 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
                 let names: Vec<String> = readings.iter().map(|reading| reading.reward.clone()).collect();
                 note(format!("leitura em {} ms: {names:?}", started.elapsed().as_millis()));
                 if !names.is_empty() {
-                    if last.as_ref() == Some(&names) {
+                    // Stable and complete: done. Unrecognized cards keep being read until time runs out.
+                    if last.as_ref() == Some(&names) && names.iter().all(|name| !name.is_empty()) {
                         return;
                     }
                     let window = [capture.x, capture.y, capture.image.width() as i32, capture.image.height() as i32];
@@ -77,6 +78,9 @@ pub struct Data<'a> {
     pub lang: Language,
 }
 
+/// Whether the assistant is following EE.log, for the settings page.
+pub static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub struct Assistant {
     found: Arc<Mutex<Option<Found>>>,
     started: bool,
@@ -104,11 +108,18 @@ impl Assistant {
             *lock(&self.found) = Some(Found { readings, window: [0, 0, image.width() as i32, image.height() as i32], at: Instant::now() });
             return;
         }
-        let Some(log) = reward_screen::ee_log() else { return };
         let (events, received) = std::sync::mpsc::channel();
         let notes = crate::history::default_path().and_then(|path| Some(path.parent()?.join("recompensas-log.txt")));
         let log_notes = notes.clone();
         let _ = std::thread::Builder::new().name("ee-log".into()).spawn(move || {
+            // The log only exists once the game ran under Proton: keep looking until it does.
+            let log = loop {
+                match reward_screen::ee_log() {
+                    Some(log) => break log,
+                    None => std::thread::sleep(Duration::from_secs(15)),
+                }
+            };
+            WATCHING.store(true, std::sync::atomic::Ordering::Relaxed);
             reward_screen::follow(&log, log_notes, |event| {
                 let _ = events.send(event);
             })

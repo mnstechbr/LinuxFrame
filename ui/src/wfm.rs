@@ -4,6 +4,7 @@
 //! system keyring (libsecret, through `secret-tool`). Requests run one at a time on a worker
 //! thread, spaced to respect the service's 3 requests per second.
 
+use crate::locale::Language;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -66,7 +67,8 @@ pub enum Action {
     SignIn { email: String, password: String },
     SignOut,
     Refresh,
-    Create { slug: String, platinum: u32, quantity: u32, rank: Option<u8>, visible: bool },
+    /// `subtype` is the variant listed (a relic's refinement); `None` takes the item's first.
+    Create { slug: String, platinum: u32, quantity: u32, rank: Option<u8>, subtype: Option<String>, visible: bool },
     Update { id: String, platinum: u32, quantity: u32, visible: bool },
     /// Records `quantity` as traded: a full close removes the order.
     Close { id: String, quantity: u32 },
@@ -119,6 +121,7 @@ struct Client {
     agent: ureq::Agent,
     token: Option<String>,
     last: Option<Instant>,
+    lang: Language,
 }
 
 /// A request's outcome: the JSON body, or a message for the player.
@@ -141,14 +144,14 @@ impl Client {
             Some(body) => self.agent.run(request.header("Content-Type", "application/json").body(body.to_string()).map_err(|error| error.to_string())?),
             None => self.agent.run(request.body(()).map_err(|error| error.to_string())?),
         };
-        let mut response = result.map_err(|_| "Não foi possível conectar ao warframe.market.".to_owned())?;
+        let mut response = result.map_err(|_| self.lang.text("Não foi possível conectar ao warframe.market.", "Could not reach warframe.market.").to_owned())?;
         let status = response.status().as_u16();
         let value: Value = response.body_mut().with_config().limit(4 * 1024 * 1024).read_json().unwrap_or(Value::Null);
         match status {
             200..=299 => Ok(value),
-            401 => Err("Sessão do warframe.market expirada: entre de novo.".into()),
-            429 => Err("Muitas consultas ao warframe.market: tente em instantes.".into()),
-            _ => Err(format!("warframe.market recusou ({status}): {}", error_text(&value))),
+            401 => Err(self.lang.text("Sessão do warframe.market expirada: entre de novo.", "warframe.market session expired: sign in again.").into()),
+            429 => Err(self.lang.text("Muitas consultas ao warframe.market: tente em instantes.", "Too many requests to warframe.market: try again shortly.").into()),
+            _ => Err(format!("{} ({status}): {}", self.lang.text("warframe.market recusou", "warframe.market refused"), error_text(&value))),
         }
     }
 
@@ -159,14 +162,14 @@ impl Client {
             .header("Authorization", "JWT").header("Platform", "pc").header("Language", "en")
             .body(json!({ "email": email, "password": password, "device_id": "linuxframe", "auth_type": "header" }).to_string())
             .map_err(|error| error.to_string())?;
-        let mut response = self.agent.run(request).map_err(|_| "Não foi possível conectar ao warframe.market.".to_owned())?;
+        let mut response = self.agent.run(request).map_err(|_| self.lang.text("Não foi possível conectar ao warframe.market.", "Could not reach warframe.market.").to_owned())?;
         let status = response.status().as_u16();
         let header = response.headers().get("authorization").and_then(|value| value.to_str().ok()).map(str::to_owned);
         let value: Value = response.body_mut().read_json().unwrap_or(Value::Null);
         match (status, header) {
-            (200..=299, Some(header)) => header.split_whitespace().nth(1).map(str::to_owned).ok_or_else(|| "Resposta de login inesperada.".into()),
-            (400 | 401 | 403, _) => Err(format!("Login recusado: {}", error_text(&value))),
-            (status, _) => Err(format!("warframe.market recusou o login ({status}).")),
+            (200..=299, Some(header)) => header.split_whitespace().nth(1).map(str::to_owned).ok_or_else(|| self.lang.text("Resposta de login inesperada.", "Unexpected sign-in reply.").into()),
+            (400 | 401 | 403, _) => Err(format!("{}: {}", self.lang.text("Login recusado", "Sign-in refused"), error_text(&value))),
+            (status, _) => Err(format!("{} ({status}).", self.lang.text("warframe.market recusou o login", "warframe.market refused the sign-in"))),
         }
     }
 }
@@ -176,7 +179,7 @@ fn error_text(value: &Value) -> String {
     let error = value.get("error").unwrap_or(value);
     let text = match error {
         Value::String(text) => text.clone(),
-        Value::Null => "sem detalhes".into(),
+        Value::Null => "-".into(),
         other => other.to_string(),
     };
     text.chars().take(200).collect()
@@ -184,7 +187,7 @@ fn error_text(value: &Value) -> String {
 
 fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::egui::Context) {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into();
-    let mut client = Client { agent, token: load_token(), last: None };
+    let mut client = Client { agent, token: load_token(), last: None, lang: Language::current(ctx) };
     let done = |result: Result<String, String>| {
         let mut state = lock(state);
         state.busy = false;
@@ -214,12 +217,14 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
     }
     ctx.request_repaint();
     for command in receive {
+        client.lang = Language::current(ctx);
+        let lang = client.lang;
         let result = match command {
             Action::SignIn { email, password } => client.sign_in(&email, &password).and_then(|token| {
                 let kept = store_token(&token);
                 client.token = Some(token);
                 lock(state).keyring = kept;
-                refresh(&mut client, state).map(|()| "Conectado ao warframe.market.".into())
+                refresh(&mut client, state).map(|()| lang.text("Conectado ao warframe.market.", "Signed in to warframe.market.").into())
             }),
             Action::SignOut => {
                 client.token = None;
@@ -227,10 +232,10 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
                 let mut shared = lock(state);
                 shared.player = None;
                 shared.orders.clear();
-                Ok("Você saiu do warframe.market.".into())
+                Ok(lang.text("Você saiu do warframe.market.", "Signed out of warframe.market.").into())
             }
             Action::Refresh => refresh(&mut client, state).map(|()| String::new()),
-            Action::Create { slug, platinum, quantity, rank, visible } => client.call("GET", &format!("/v2/item/{slug}"), None).and_then(|item| {
+            Action::Create { slug, platinum, quantity, rank, subtype, visible } => client.call("GET", &format!("/v2/item/{slug}"), None).and_then(|item| {
                 let data = &item["data"];
                 let mut body = json!({ "itemId": data["id"], "type": "sell", "platinum": platinum, "quantity": quantity, "visible": visible });
                 if data.get("maxRank").is_some_and(|rank| !rank.is_null()) {
@@ -239,29 +244,38 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
                 if data["bulkTradable"].as_bool() == Some(true) {
                     body["perTrade"] = json!(1);
                 }
-                // shortcut: the first subtype (relics "intact", parts "blueprint"); upgrade with a
-                // subtype picker if someone lists crafted or refined copies.
-                if let Some(subtype) = data["subtypes"].as_array().and_then(|subtypes| subtypes.first()) {
-                    body["subtype"] = subtype.clone();
+                // The variant asked for when the item has it; otherwise the first (parts "blueprint").
+                let subtypes = data["subtypes"].as_array().cloned().unwrap_or_default();
+                let chosen = subtype.as_ref().and_then(|wanted| subtypes.iter().find(|known| known.as_str() == Some(wanted.as_str()))).or(subtypes.first());
+                if let Some(chosen) = chosen {
+                    body["subtype"] = chosen.clone();
                 }
                 client.call("POST", "/v2/order", Some(body))
-            }).and_then(|_| refresh(&mut client, state)).map(|()| "Oferta publicada.".into()),
+            }).and_then(|_| after(&mut client, state, lang.text("Oferta publicada.", "Order published."))),
             Action::Update { id, platinum, quantity, visible } => client.call("PATCH", &format!("/v2/order/{id}"), Some(json!({ "platinum": platinum, "quantity": quantity, "visible": visible })))
-                .and_then(|_| refresh(&mut client, state)).map(|()| "Oferta atualizada.".into()),
+                .and_then(|_| after(&mut client, state, lang.text("Oferta atualizada.", "Order updated."))),
             Action::Close { id, quantity } => client.call("POST", &format!("/v2/order/{id}/close"), Some(json!({ "quantity": quantity })))
-                .and_then(|_| refresh(&mut client, state)).map(|()| "Venda registrada.".into()),
+                .and_then(|_| after(&mut client, state, lang.text("Venda registrada.", "Sale recorded."))),
             Action::Delete { id } => client.call("DELETE", &format!("/v2/order/{id}"), None)
-                .and_then(|_| refresh(&mut client, state)).map(|()| "Oferta excluída.".into()),
+                .and_then(|_| after(&mut client, state, lang.text("Oferta excluída.", "Order deleted."))),
         };
         done(result);
     }
+}
+
+/// After a change the site accepted: the order list again. A failed reload still says the change
+/// was made, so the player does not repeat it.
+fn after(client: &mut Client, state: &Mutex<State>, done: &str) -> Result<String, String> {
+    refresh(client, state).map(|()| done.to_owned()).map_err(|error| {
+        format!("{done} {} {error}", client.lang.text("A lista de ofertas não atualizou:", "The order list did not reload:"))
+    })
 }
 
 /// Player name and orders.
 fn refresh(client: &mut Client, state: &Mutex<State>) -> Result<(), String> {
     let me = client.call("GET", "/v2/me", None)?;
     let orders = client.call("GET", "/v2/orders/my", None)?;
-    let orders: Vec<MyOrder> = serde_json::from_value(orders["data"].clone()).map_err(|_| "Resposta inesperada do warframe.market.".to_owned())?;
+    let orders: Vec<MyOrder> = serde_json::from_value(orders["data"].clone()).map_err(|_| client.lang.text("Resposta inesperada do warframe.market.", "Unexpected reply from warframe.market.").to_owned())?;
     let mut state = lock(state);
     state.player = me["data"]["ingameName"].as_str().map(str::to_owned);
     state.orders = orders;
@@ -277,7 +291,7 @@ fn load_catalog(client: &mut Client) -> Result<HashMap<String, CatalogItem>, Str
         Some((tag, items)) if version.as_ref().is_none_or(|version| *version == tag) => items,
         _ => {
             let value = client.call("GET", "/v2/items", None)?;
-            let items: Vec<CatalogItem> = serde_json::from_value(value["data"].clone()).map_err(|_| "Catálogo do warframe.market inesperado.".to_owned())?;
+            let items: Vec<CatalogItem> = serde_json::from_value(value["data"].clone()).map_err(|_| client.lang.text("Catálogo do warframe.market inesperado.", "Unexpected warframe.market catalog.").to_owned())?;
             if let Some(json) = version.and_then(|version| serde_json::to_vec(&(version, &items)).ok()) {
                 let _ = path.parent().map(std::fs::create_dir_all);
                 let _ = std::fs::write(&path, json);

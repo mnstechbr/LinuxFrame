@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.1
+Version:        0.1.2
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -40,6 +40,7 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 
 %files
 %license LICENSE
+%license ui/assets/pixelify-OFL.txt
 %doc ui/README.md
 %{_bindir}/linuxframe
 %{_datadir}/applications/local.LinuxFrame.desktop
@@ -47,6 +48,13 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Sun Nov 29 2026 mnstechbr - 0.1.2-1
+- Reward assistant marks ambiguous cards as not recognized instead of guessing, keeps their place,
+  waits for EE.log if the game has not run yet and shows in Settings whether it is watching.
+- Market lists relics per refinement owned and keeps the publish result if the order list fails to reload.
+- Failed price fetches keep the last good price; catalog 304 handled; thumbnail cleanup only deletes images.
+- Desktop entry path quoted; Pixelify font license shipped; first-run and Market messages in English.
+
 * Sun Nov 29 2026 mnstechbr - 0.1.1-1
 - Item catalog updated daily from WFCD and kept in the local database.
 - Reward assistant logs the time from screen detected to strip ready.

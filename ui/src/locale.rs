@@ -28,6 +28,11 @@ impl Language {
         ui.data(|data| data.get_temp(Id::new("linuxframe-language")).unwrap_or_default())
     }
 
+    /// The language the app shows, for threads that only have the context.
+    pub fn current(ctx: &eframe::egui::Context) -> Self {
+        ctx.data(|data| data.get_temp(Id::new("linuxframe-language")).unwrap_or_default())
+    }
+
     pub fn install(self, ctx: &eframe::egui::Context) {
         ctx.data_mut(|data| data.insert_temp(Id::new("linuxframe-language"), self));
     }
