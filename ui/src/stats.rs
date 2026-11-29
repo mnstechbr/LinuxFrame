@@ -71,8 +71,11 @@ pub fn show(ui: &mut Ui, data: &Data, lang: Language, when: impl Fn(i64) -> Stri
     }
     ui.add_space(6.);
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-        balances(ui, data, lang);
-        ui.add_space(6.);
+        // Balances only mean something once a sync was recorded.
+        if !data.syncs.is_empty() {
+            balances(ui, data, lang);
+            ui.add_space(6.);
+        }
         ui.columns(2, |columns| {
             value(&mut columns[0], &data.value, lang);
             sets(&mut columns[0], &data.sets, lang);

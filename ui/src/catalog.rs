@@ -248,7 +248,10 @@ fn relic_tier(id: &str) -> u8 {
 pub struct Account {
     counts: HashMap<String, u64>,
     uncertain: HashSet<String>,
-    groups: HashSet<String>,
+    /// Inventory groups that came complete: every row with its quantity.
+    pub groups: HashSet<String>,
+    /// Inventory group of each listed item, by canonical id.
+    pub group_of: HashMap<String, String>,
     extra: Vec<(String, Section)>,
     /// Balances from the snapshot (`moedas`), by inventory field name.
     pub currencies: std::collections::BTreeMap<String, u64>,
@@ -294,6 +297,7 @@ impl Account {
             }
             for row in entries {
                 let key = canonical(&row.item);
+                result.group_of.entry(key.clone()).or_insert_with(|| group.clone());
                 if let Some(amount) = row.quantidade.filter(|amount| *amount > 0) {
                     let total = result.counts.entry(key).or_default();
                     if *total == 0 {

@@ -118,7 +118,7 @@ A aba **Mercado** conecta a conta do [warframe.market](https://warframe.market/)
 Com a conta conectada:
 
 - **Minhas ofertas** lista as ofertas de venda e compra. Cada uma permite mudar preço, quantidade e visibilidade, marcar **Vendi 1** (fecha uma unidade como negociada) ou excluir com dois cliques.
-- **Anunciar do inventário** lista os itens negociáveis da conta, dos mais valiosos, com o preço sugerido pela mediana das 5 ofertas de venda mais baratas. **Anunciar** abre preço e quantidade e **Publicar** cria a oferta visível. Mods saem no nível 0 e relíquias como intactas.
+- **Anunciar do inventário** lista os itens negociáveis da conta, dos mais valiosos, com o preço sugerido pela mediana das 5 ofertas de venda mais baratas. **Anunciar** abre preço e quantidade e **Publicar** cria a oferta visível. Mods saem no nível 0. Relíquias aparecem uma linha por refinamento que você tem (Intacta, Radiante…) e são anunciadas nesse refinamento; esculturas Ayatan ficam para o site, que pede as estrelas encaixadas. **Vendi N** registra a venda de um lote inteiro.
 
 O catálogo do site (nomes em português e inglês e o ID do jogo de cada item) fica em `~/.cache/linuxframe/warframe-market-items.json`. Ele só é baixado de novo quando a versão publicada em `/v2/versions` muda. As consultas da conta saem uma por vez, com 0,4 s entre elas, abaixo do limite de 3 por segundo do site. Nada é automático: cada mudança numa oferta é um clique de quem usa.
 

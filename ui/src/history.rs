@@ -2,7 +2,7 @@
 //! change of each item between syncs, plus the cached market prices.
 
 use rusqlite::{params, Connection, OptionalExtension};
-use std::{collections::{BTreeMap, HashMap}, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, HashMap, HashSet}, path::{Path, PathBuf}};
 
 /// Balances recorded with each sync, by snapshot field name.
 pub const BALANCES: [&str; 4] = ["RegularCredits", "PremiumCredits", "FusionPoints", "PrimeBucks"];
@@ -23,6 +23,13 @@ pub struct Change {
     pub time: i64,
     pub item: String,
     pub delta: i64,
+}
+
+/// What a snapshot covered: the inventory group of each listed item and the groups that came
+/// complete (every row, every quantity).
+pub struct Coverage<'a> {
+    pub group_of: &'a HashMap<String, String>,
+    pub complete: &'a HashSet<String>,
 }
 
 /// Recorded farming of an item: gained in total, over `syncs` syncs; `timed` of them had a
@@ -90,13 +97,17 @@ impl History {
             CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS documents (name TEXT PRIMARY KEY, body BLOB NOT NULL, etag TEXT, fetched INTEGER NOT NULL);
         ")?;
+        // Older databases: the inventory group of each stock row, to tell a removal from a gap.
+        let _ = db.execute("ALTER TABLE stock ADD COLUMN grp TEXT", []);
         Ok(Self { db })
     }
 
     /// Records a sync once. The first one only sets the reference stock; later ones also store
-    /// what changed. Returns whether it was new.
+    /// what changed. An item missing from the snapshot only counts as gone when its inventory
+    /// group came complete; otherwise the snapshot just did not cover it and its last quantity
+    /// stays. Returns whether it was new.
     pub fn record(&mut self, revision: &str, time: i64, balances: &BTreeMap<String, u64>,
-        stock: &HashMap<String, u64>) -> rusqlite::Result<bool> {
+        stock: &HashMap<String, u64>, coverage: &Coverage) -> rusqlite::Result<bool> {
         let tx = self.db.transaction()?;
         if tx.query_row("SELECT 1 FROM syncs WHERE revision = ?1", [revision], |_| Ok(())).optional()?.is_some() {
             return Ok(false);
@@ -118,8 +129,10 @@ impl History {
                 stock.insert(name.clone(), *amount);
             }
             let stock = &stock;
-            let previous: HashMap<String, i64> = tx.prepare("SELECT item, quantity FROM stock")?
-                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+            let previous: HashMap<String, (i64, Option<String>)> = tx.prepare("SELECT item, quantity, grp FROM stock")?
+                .query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?.collect::<Result<_, _>>()?;
+            // Rows without a group (currencies, databases from before groups) keep the old rule.
+            let gone = |group: &Option<String>| group.as_ref().is_none_or(|group| coverage.complete.contains(group));
             if newest.is_some() {
                 let mut insert = tx.prepare("INSERT INTO changes (revision, item, delta) VALUES (?1, ?2, ?3)")?;
                 for (item, quantity) in stock {
@@ -128,21 +141,27 @@ impl History {
                         continue;
                     }
                     let quantity = i64::try_from(*quantity).unwrap_or(i64::MAX);
-                    let delta = quantity - previous.get(item).copied().unwrap_or(0);
+                    let delta = quantity - previous.get(item).map_or(0, |(quantity, _)| *quantity);
                     if delta != 0 {
                         insert.execute(params![revision, item, delta])?;
                     }
                 }
-                for (item, quantity) in &previous {
-                    if !stock.contains_key(item) {
+                for (item, (quantity, group)) in &previous {
+                    if !stock.contains_key(item) && gone(group) {
                         insert.execute(params![revision, item, -quantity])?;
                     }
                 }
             }
             tx.execute("DELETE FROM stock", [])?;
-            let mut insert = tx.prepare("INSERT INTO stock (item, quantity) VALUES (?1, ?2)")?;
+            let mut insert = tx.prepare("INSERT INTO stock (item, quantity, grp) VALUES (?1, ?2, ?3)")?;
             for (item, quantity) in stock {
-                insert.execute(params![item, i64::try_from(*quantity).unwrap_or(i64::MAX)])?;
+                insert.execute(params![item, i64::try_from(*quantity).unwrap_or(i64::MAX), coverage.group_of.get(item)])?;
+            }
+            // Items the snapshot did not cover keep their last known quantity.
+            for (item, (quantity, group)) in &previous {
+                if !stock.contains_key(item) && !gone(group) {
+                    insert.execute(params![item, quantity, group])?;
+                }
             }
         }
         tx.commit()?;
@@ -172,30 +191,54 @@ impl History {
 
     /// What the player really farms of these items: total gained, play seconds and syncs with
     /// a gain. A sync closes a mission, so its play time is the gap to the previous sync; gaps
-    /// over `max_gap` seconds are breaks, not play, and do not count.
+    /// over `max_gap` seconds are breaks, not play, and end a session. Play time counts every
+    /// mission from a session's first gain to its last, so missions that dropped nothing slow
+    /// the pace down as they should.
     pub fn pace(&self, items: &[String], max_gap: i64) -> rusqlite::Result<Pace> {
-        let mut query = self.db.prepare("SELECT changes.revision, changes.delta, timed.time - timed.previous FROM changes
-            JOIN (SELECT revision, time, LAG(time) OVER (ORDER BY time) AS previous FROM syncs) AS timed USING (revision)
-            WHERE changes.item = ?1 AND changes.delta > 0")?;
-        let mut pace = Pace::default();
-        let mut seen = std::collections::HashSet::new();
+        let mut gains: HashMap<String, i64> = HashMap::new();
+        let mut query = self.db.prepare("SELECT revision, delta FROM changes WHERE item = ?1 AND delta > 0")?;
         for item in items {
-            for row in query.query_map([item], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, Option<i64>>(2)?)))? {
-                let (revision, delta, gap) = row?;
-                let gap = gap.filter(|gap| (30..=max_gap).contains(gap));
-                pace.total += delta;
-                if gap.is_some() {
-                    pace.timed_total += delta;
-                }
-                if seen.insert(revision) {
-                    pace.syncs += 1;
-                    if let Some(gap) = gap {
-                        pace.seconds += gap;
-                        pace.timed += 1;
-                    }
-                }
+            for row in query.query_map([item], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))? {
+                let (revision, delta) = row?;
+                *gains.entry(revision).or_default() += delta;
             }
         }
+        let syncs: Vec<(String, i64)> = self.db.prepare("SELECT revision, time FROM syncs ORDER BY time")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+        let mut pace = Pace::default();
+        // Per session: (gap of each sync since the session began, gain of each sync).
+        let mut session: Vec<(Option<i64>, i64)> = Vec::new();
+        let close = |session: &mut Vec<(Option<i64>, i64)>, pace: &mut Pace| {
+            let (Some(first), Some(last)) = (session.iter().position(|(_, gain)| *gain > 0), session.iter().rposition(|(_, gain)| *gain > 0)) else {
+                session.clear();
+                return;
+            };
+            // A session's first sync has no gap (it follows a break), so it adds no time.
+            for (gap, gain) in &session[first..=last] {
+                let Some(gap) = *gap else { continue };
+                pace.seconds += gap;
+                if *gain > 0 {
+                    pace.timed += 1;
+                    pace.timed_total += gain;
+                }
+            }
+            session.clear();
+        };
+        let mut previous: Option<i64> = None;
+        for (revision, time) in &syncs {
+            let gap = previous.map(|previous| time - previous);
+            previous = Some(*time);
+            if gap.is_none_or(|gap| gap > max_gap) {
+                close(&mut session, &mut pace);
+            }
+            let gain = gains.get(revision).copied().unwrap_or(0);
+            if gain > 0 {
+                pace.total += gain;
+                pace.syncs += 1;
+            }
+            session.push((gap.filter(|gap| (30..=max_gap).contains(gap)), gain));
+        }
+        close(&mut session, &mut pace);
         Ok(pace)
     }
 
@@ -262,19 +305,42 @@ mod tests {
         items.iter().map(|(item, amount)| ((*item).to_owned(), *amount)).collect()
     }
 
+    /// Every item in group "G", which came complete.
+    fn full(names: &[&str]) -> (HashMap<String, String>, HashSet<String>) {
+        (names.iter().map(|name| ((*name).to_owned(), "G".to_owned())).collect(), HashSet::from(["G".to_owned()]))
+    }
+
+    #[test]
+    fn an_uncovered_group_is_not_a_loss() {
+        let mut history = History::memory().unwrap();
+        let none = BTreeMap::new();
+        let (group_of, complete) = full(&["Ash"]);
+        let covered = Coverage { group_of: &group_of, complete: &complete };
+        let empty = HashSet::new();
+        let partial = Coverage { group_of: &group_of, complete: &empty };
+        history.record("a", 10, &none, &stock(&[("Ash", 1)]), &covered).unwrap();
+        history.record("b", 20, &none, &stock(&[]), &partial).unwrap();
+        history.record("c", 30, &none, &stock(&[("Ash", 1)]), &covered).unwrap();
+        assert!(history.changes(10).unwrap().is_empty(), "the Warframes group missing once is not -1 then +1");
+        history.record("d", 40, &none, &stock(&[]), &covered).unwrap();
+        assert_eq!(history.changes(10).unwrap().into_iter().map(|change| change.delta).collect::<Vec<_>>(), [-1], "a complete group without it is a real loss");
+    }
+
     #[test]
     fn records_changes_between_syncs_once() {
         let mut history = History::memory().unwrap();
         let balances = BTreeMap::from([("RegularCredits".to_owned(), 100)]);
-        assert!(history.record("a", 10, &balances, &stock(&[("Rubedo", 5), ("Ferrite", 2)])).unwrap());
+        let (group_of, complete) = full(&["Rubedo", "Ferrite", "Orokin Cell"]);
+        let all = Coverage { group_of: &group_of, complete: &complete };
+        assert!(history.record("a", 10, &balances, &stock(&[("Rubedo", 5), ("Ferrite", 2)]), &all).unwrap());
         assert!(history.changes(10).unwrap().is_empty(), "the first sync is only the reference");
-        assert!(history.record("b", 20, &balances, &stock(&[("Rubedo", 8), ("Orokin Cell", 1)])).unwrap());
-        assert!(!history.record("b", 20, &balances, &stock(&[])).unwrap(), "duplicate sync");
+        assert!(history.record("b", 20, &balances, &stock(&[("Rubedo", 8), ("Orokin Cell", 1)]), &all).unwrap());
+        assert!(!history.record("b", 20, &balances, &stock(&[]), &all).unwrap(), "duplicate sync");
         let mut changes: Vec<_> = history.changes(10).unwrap().into_iter().map(|change| (change.item, change.delta)).collect();
         changes.sort();
         assert_eq!(changes, [("Ferrite".to_owned(), -2), ("Orokin Cell".to_owned(), 1), ("Rubedo".to_owned(), 3)]);
         // An older sync arriving late is kept but does not rewind the stock.
-        assert!(history.record("old", 5, &balances, &stock(&[("Rubedo", 1)])).unwrap());
+        assert!(history.record("old", 5, &balances, &stock(&[("Rubedo", 1)]), &all).unwrap());
         assert_eq!(history.changes(10).unwrap().len(), 3);
         let syncs = history.syncs(10).unwrap();
         assert_eq!(syncs.iter().map(|sync| sync.time).collect::<Vec<_>>(), [5, 10, 20]);
@@ -284,9 +350,11 @@ mod tests {
     #[test]
     fn currencies_are_recorded_like_items() {
         let mut history = History::memory().unwrap();
+        let (group_of, complete) = full(&[]);
+        let all = Coverage { group_of: &group_of, complete: &complete };
         let money = |credits, ducats| BTreeMap::from([("RegularCredits".to_owned(), credits), ("PrimeBucks".to_owned(), ducats)]);
-        history.record("a", 10, &money(1_000, 5), &stock(&[])).unwrap();
-        history.record("b", 20, &money(1_500, 9), &stock(&[])).unwrap();
+        history.record("a", 10, &money(1_000, 5), &stock(&[]), &all).unwrap();
+        history.record("b", 20, &money(1_500, 9), &stock(&[]), &all).unwrap();
         let changes: Vec<_> = history.changes(10).unwrap().into_iter().map(|change| (change.item, change.delta)).collect();
         assert_eq!(changes, [("RegularCredits".to_owned(), 500)], "ducats are counted by their item, not twice");
         assert_eq!(history.gains(&["RegularCredits".into()]).unwrap(), (500, 1));
@@ -296,13 +364,22 @@ mod tests {
     fn real_pace_uses_mission_gaps() {
         let mut history = History::memory().unwrap();
         let money = BTreeMap::new();
+        let (group_of, complete) = full(&["Plastids"]);
+        let all = Coverage { group_of: &group_of, complete: &complete };
         // Syncs 5 min apart gaining 300 Plastids each, then a 3 h break, then one more mission.
         for (index, time) in [0, 300, 600, 900, 900 + 3 * 3600].into_iter().enumerate() {
-            history.record(&format!("s{index}"), time, &money, &stock(&[("Plastids", 300 * index as u64)])).unwrap();
+            history.record(&format!("s{index}"), time, &money, &stock(&[("Plastids", 300 * index as u64)]), &all).unwrap();
         }
         let pace = history.pace(&["Plastids".into()], 3600).unwrap();
         assert_eq!(pace, Pace { total: 1200, syncs: 4, timed: 3, timed_total: 900, seconds: 900 });
         assert!((pace.per_hour().unwrap() - 3600.).abs() < 1e-9, "300 per 5 min, the break left out");
+        // A mission without a drop in the middle counts as play time too.
+        let mut history = History::memory().unwrap();
+        for (index, (time, amount)) in [(0, 0), (300, 300), (600, 300), (900, 600), (1200, 900)].into_iter().enumerate() {
+            history.record(&format!("s{index}"), time, &money, &stock(&[("Plastids", amount)]), &all).unwrap();
+        }
+        let pace = history.pace(&["Plastids".into()], 3600).unwrap();
+        assert_eq!((pace.timed_total, pace.seconds), (900, 1200), "the empty mission at 600 is in the 20 minutes");
         history.set_preference("farm", "x").unwrap();
         assert_eq!(history.preference("farm").as_deref(), Some("x"));
     }

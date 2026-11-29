@@ -178,8 +178,12 @@ fn chosen_route(page: &FarmPage, view: &View, found: &[Route]) -> usize {
     if page.choice < found.len() {
         return page.choice;
     }
+    // Routes that work now come first: a vaulted relic or a closed source is no plan.
     let phase = view.phase();
-    found.iter().position(|route| route.phase == phase).unwrap_or(0)
+    let usable = |route: &Route| route.warning.is_none() && route.rate.is_some();
+    found.iter().position(|route| route.phase == phase && usable(route))
+        .or_else(|| found.iter().position(usable))
+        .unwrap_or(0)
 }
 
 /// Warframe.market listing of a drop-table name ("Mesa Prime Chassis Blueprint").
@@ -792,7 +796,9 @@ fn relic_route(view: &View, tables: &Tables, relic: &str, item: &str, now: i64) 
     let place = tables.relic_place(relic);
     let tier = TIERS.iter().position(|tier| relic.starts_with(tier)).unwrap_or(0);
     let shown = guides::location_text(&format!("{relic} Relic"), lang);
-    let best_owned = (0..4).rev().find(|state| owned[*state] > 0 && chances[*state] > 0.);
+    // The owned refinement with the best chance for this item (refining lowers common parts).
+    let best_owned = (0..4).rev().filter(|state| owned[*state] > 0 && chances[*state] > 0.)
+        .max_by(|a, b| chances[*a].total_cmp(&chances[*b]));
     // In a group of 4 opening the same relic, everyone may take the best card.
     let share = |chance: f64| if view.prefs.group { routes::at_least_one(chance, 4) } else { chance };
     let rate = match (best_owned, place) {
@@ -802,16 +808,28 @@ fn relic_route(view: &View, tables: &Tables, relic: &str, item: &str, now: i64) 
     };
     let mut steps = Vec::new();
     let mut warning = None;
+    // Every place the relic drops, fastest missions first, so the player knows how to get more.
+    let places = relic_places(tables, relic, lang);
+    let others = |skip: usize| places.iter().skip(skip).take(3).cloned().collect::<Vec<_>>().join("; ");
     match (best_owned, place) {
-        (Some(state), _) => steps.push(format!("{} {shown} {} ({} {}).", lang.text("Use a", "Use the"), lang.text("que você já tem", "you already have"),
-            owned[state], refinement(state, lang))),
+        (Some(state), _) => {
+            steps.push(format!("{} {shown} {} ({} {}).", lang.text("Use a", "Use the"), lang.text("que você já tem", "you already have"),
+                owned[state], refinement(state, lang)));
+            if !places.is_empty() {
+                steps.push(format!("{} {}.", lang.text("Para ter mais desta relíquia:", "To get more of this relic:"), others(0)));
+            }
+        }
         (None, Some((minutes, source))) => if let Kind::Mission { planet, node, mode, rotation } = &source.kind {
             steps.push(format!("{} {shown} {} {}: {}, ≈ {} {}.", lang.text("Farme a", "Farm the"), lang.text("em", "at"), mission_place(planet, node, lang),
                 mode_name(mode, lang), minutes_text(minutes, lang), lang.text("por relíquia", "per relic")));
             if let Some(letter) = rotation.and_then(|letter| reward_moment(mode, letter, lang).map(|moment| (letter, moment))) {
                 steps.push(format!("{} {} {}.", lang.text("A relíquia é da rotação", "The relic is rotation"), letter.0, letter.1));
             }
+            if places.len() > 1 {
+                steps.push(format!("{} {}.", lang.text("Também cai em:", "Also drops at:"), others(1)));
+            }
         },
+        (None, None) if !places.is_empty() => steps.push(format!("{} {shown} {}: {}.", lang.text("Farme a", "Farm the"), lang.text("em", "at"), others(0))),
         (None, None) => warning = Some(lang.text(
             "Relíquia no cofre: não cai mais em missões. Só com o Ressurgimento Prime (Varzia) ou comprando a peça de outro jogador.",
             "Vaulted relic: it no longer drops. Only via Prime Resurgence (Varzia) or buying the part from another player.").to_owned()),
@@ -842,6 +860,23 @@ fn relic_route(view: &View, tables: &Tables, relic: &str, item: &str, now: i64) 
     Route { place: shown, how: format!("{} {}", lang.text("relíquia", "relic"), TIERS[tier]), chance: share(best_owned.map_or(chances[0], |state| chances[state])),
         amount: 1, rate, unit: if view.prefs.group { lang.text("rodada em grupo", "group round") } else { lang.text("relíquia", "relic") },
         loot: false, steps, warning, also: None, phase: tier_phase.max(place_phase), guide: false, link: None }
+}
+
+/// Where a relic drops, in words: missions by expected minutes per relic, then bounties and activities.
+fn relic_places(tables: &Tables, relic: &str, lang: Language) -> Vec<String> {
+    let mut places: Vec<(f64, String)> = tables.relic_sources(relic).iter().filter_map(|source| match &source.kind {
+        Kind::Mission { planet, node, mode, rotation } => {
+            let minutes = 1. / routes::mission_rate(mode, *rotation, source.chance, source.amount as f64)?;
+            Some((minutes, format!("{}, {}{} (≈ {} {})", mission_place(planet, node, lang), mode_name(mode, lang), rotation_text(*rotation, lang),
+                minutes_text(minutes, lang), lang.text("por relíquia", "per relic"))))
+        }
+        Kind::Bounty { name, stage, .. } => Some((f64::MAX / 2., format!("{}, {}", bounty_name(name, lang), stage_name(stage, lang)))),
+        Kind::Activity { name, rotation } => Some((f64::MAX, format!("{}{}", name, rotation_text(*rotation, lang)))),
+        _ => None,
+    }).collect();
+    places.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut seen = std::collections::HashSet::new();
+    places.into_iter().map(|(_, text)| text).filter(|text| seen.insert(text.clone())).collect()
 }
 
 fn refinement(state: usize, lang: Language) -> &'static str {

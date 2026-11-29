@@ -223,6 +223,11 @@ impl Tables {
         }).min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
+    /// Every source of a relic (missions, bounties, activities); empty when vaulted.
+    pub fn relic_sources(&self, name: &str) -> &[Source] {
+        self.sources.get(&normalize(&format!("{name} Relic")).0).map_or(&[], Vec::as_slice)
+    }
+
     /// Every relic and its cards.
     pub fn relics(&self) -> impl Iterator<Item = (&String, &Vec<(String, [f64; 4])>)> {
         self.relics.iter()

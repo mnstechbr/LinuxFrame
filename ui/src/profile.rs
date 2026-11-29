@@ -264,7 +264,8 @@ pub fn obtain(ui: &mut Ui, item: &Item, data: &ProfileData, wiki: &mut Wiki, art
                 shown = true;
             }
         }
-        if !first.components.is_empty() || first.credits > 0 || first.seconds > 0 {
+        // Adversary weapons come from the vanquished Lich or Sister, not from a blueprint.
+        if first.adversary.is_none() && (!first.components.is_empty() || first.credits > 0 || first.seconds > 0) {
             block(ui, lang.text("Fabricação na Forja", "Foundry crafting"), |ui| {
                 if first.credits > 0 {
                     row(ui, lang.text("Créditos de fabricação", "Crafting credits"), &lang.number(first.credits), AMBER);

@@ -83,6 +83,8 @@ pub struct Card {
 pub struct Context<'a> {
     pub stock: &'a HashMap<String, u64>,
     pub loaded: bool,
+    /// Whether the snapshot covered this id, so its absence means none (not just unlisted).
+    pub covered: &'a dyn Fn(&str) -> bool,
     pub prices: &'a HashMap<String, Price>,
     pub tables: Option<&'a Tables>,
     pub lang: Language,
@@ -213,7 +215,7 @@ pub fn card(english: &str, context: &Context) -> Card {
     let key = farm::normalize(english).0;
     let part = index().get(&key);
     let lang = context.lang;
-    let owned_of = |id: &str| context.loaded.then(|| context.stock.get(id).copied().unwrap_or_default());
+    let owned_of = |id: &str| context.stock.get(id).copied().or_else(|| (context.loaded && (context.covered)(id)).then_some(0));
     let name = portuguese(&key).filter(|_| lang == Language::Pt).map(str::to_owned)
         .unwrap_or_else(|| english.split(' ').map(|word| {
             let mut letters = word.chars();

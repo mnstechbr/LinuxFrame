@@ -525,10 +525,9 @@ pub fn read_rewards(image: &RgbImage, ocr: &mut Ocr, candidates: &[Candidate]) -
     let groups: Vec<(f32, f32)> = cards(words, gap).iter().map(|group| {
         (group.iter().map(|word| word.left).fold(f32::MAX, f32::min), group.iter().map(|word| word.right).fold(f32::MIN, f32::max))
     }).collect();
-    let centers = grid(&groups.iter().map(|(left, right)| (left + right) / 2.).collect::<Vec<_>>(), band.width() as f32, CARD * image.height() as f32 * scale);
-    let spacing = centers.windows(2).map(|pair| pair[1] - pair[0]).next().unwrap_or(CARD * image.height() as f32 * scale);
+    let (centers, spacing, fits) = grid(&groups.iter().map(|(left, right)| (left + right) / 2.).collect::<Vec<_>>(), band.width() as f32, CARD * image.height() as f32 * scale);
     let mut readings = centers.into_iter().enumerate().map(|(index, center)| {
-        let (from, to) = if centers_fit(&groups, center, spacing) {
+        let (from, to) = if fits {
             ((center - spacing / 2.).max(0.) as u32, ((center + spacing / 2.) as u32).min(band.width()))
         } else {
             let (left, right) = groups[index];
@@ -549,21 +548,44 @@ pub fn read_rewards(image: &RgbImage, ocr: &mut Ocr, candidates: &[Candidate]) -
     readings
 }
 
-/// Card centers on the game's grid: `count` cards centered in `width`, `spacing` apart, where
-/// spacing comes from the groups read (or the usual card width for one card). Falls back to the
-/// groups' own centers when they do not sit on such a grid.
-fn grid(found: &[f32], width: f32, usual: f32) -> Vec<f32> {
-    let count = found.len();
-    let spacing = if count > 1 { (found[count - 1] - found[0]) / (count - 1) as f32 } else { usual };
-    let grid: Vec<f32> = (0..count).map(|index| width / 2. + (index as f32 - (count as f32 - 1.) / 2.) * spacing).collect();
-    let plausible = spacing > usual * 0.7 && spacing < usual * 1.4;
-    let fits = plausible && found.iter().zip(&grid).all(|(read, cell)| (read - cell).abs() < spacing * 0.35);
-    if fits { grid } else { found.to_vec() }
-}
-
-/// Whether every group lies inside its grid cell.
-fn centers_fit(groups: &[(f32, f32)], center: f32, spacing: f32) -> bool {
-    groups.iter().any(|(left, right)| (left + right) / 2. > center - spacing / 2. && (left + right) / 2. < center + spacing / 2.)
+/// Card slots on the game's grid: the game centers its 1–4 cards in `width`, evenly spaced.
+/// Tries every card count and the spacings the groups suggest (around `usual`), and keeps the
+/// grid that places every group read with the fewest empty slots. Empty slots are cards whose
+/// name was not read. Returns the slots, their spacing and whether a grid fit; without a fit,
+/// the groups' own centers.
+fn grid(found: &[f32], width: f32, usual: f32) -> (Vec<f32>, f32, bool) {
+    if found.is_empty() {
+        return (Vec::new(), usual, false);
+    }
+    let mut spacings = vec![usual];
+    for (index, a) in found.iter().enumerate() {
+        for b in &found[index + 1..] {
+            spacings.extend((1..=3).map(|k| (b - a).abs() / k as f32).filter(|spacing| *spacing > usual * 0.85 && *spacing < usual * 1.2));
+        }
+    }
+    let mut best: Option<((usize, f32, usize), Vec<f32>, f32)> = None;
+    for &spacing in &spacings {
+        for count in 1..=4_usize {
+            let cells: Vec<f32> = (0..count).map(|index| width / 2. + (index as f32 - (count as f32 - 1.) / 2.) * spacing).collect();
+            let mut used = vec![false; count];
+            let mut deviation = 0.;
+            let fits = found.iter().all(|read| {
+                let (cell, distance) = cells.iter().enumerate().map(|(cell, center)| (cell, (read - center).abs()))
+                    .min_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or((0, f32::MAX));
+                used[cell] = true;
+                deviation += distance / spacing;
+                distance < spacing * 0.35
+            });
+            let score = (used.iter().filter(|used| !**used).count(), deviation, count);
+            if fits && best.as_ref().is_none_or(|(best, ..)| score.0 < best.0 || score.0 == best.0 && (score.1 < best.1 - 0.05 || (score.1 - best.1).abs() <= 0.05 && score.2 < best.2)) {
+                best = Some((score, cells, spacing));
+            }
+        }
+    }
+    match best {
+        Some((_, cells, spacing)) => (cells, spacing, true),
+        None => (found.to_vec(), usual, false),
+    }
 }
 
 #[cfg(test)]
@@ -577,9 +599,14 @@ mod tests {
     #[test]
     fn cards_snap_to_the_centered_grid() {
         // Three cards 250 px apart on a 1920 px band; the middle one was read off-center.
-        assert_eq!(grid(&[710., 940., 1210.], 1920., 250.), [710., 960., 1210.]);
-        assert_eq!(grid(&[930.], 1920., 250.), [960.], "one card sits at the center");
-        assert_eq!(grid(&[100., 1500.], 1920., 250.), [100., 1500.], "not a centered pair: keep what was read");
+        let slots = |found: &[f32], width: f32, usual: f32| grid(found, width, usual).0;
+        assert_eq!(slots(&[710., 940., 1210.], 1920., 250.), [710., 960., 1210.]);
+        assert_eq!(slots(&[930.], 1920., 250.), [960.], "one card sits at the center");
+        assert_eq!(slots(&[100., 1500.], 1920., 250.), [100., 1500.], "not a centered pair: keep what was read");
+        // A card's name split in two groups (355, 451) and every slot of four cards kept.
+        assert_eq!(slots(&[355., 451., 617., 822., 1029.], 1440., 205.), [412.5, 617.5, 822.5, 1027.5]);
+        // Only the last of four cards read: only four cards put a slot there, so the other three stay unread.
+        assert_eq!(slots(&[1027.], 1440., 205.), [412.5, 617.5, 822.5, 1027.5]);
     }
 
     #[test]

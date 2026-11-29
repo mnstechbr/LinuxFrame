@@ -58,6 +58,9 @@ pub struct MyOrder {
     pub rank: Option<u8>,
     #[serde(default)]
     pub subtype: Option<String>,
+    /// Lot size: closing records whole lots.
+    #[serde(default)]
+    pub per_trade: Option<u32>,
     pub visible: bool,
     #[serde(default)]
     pub item_id: String,
@@ -244,9 +247,17 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
                 if data["bulkTradable"].as_bool() == Some(true) {
                     body["perTrade"] = json!(1);
                 }
-                // The variant asked for when the item has it; otherwise the first (parts "blueprint").
+                // Sculptures need their stars, which the inventory does not tell.
+                if data.get("maxAmberStars").is_some_and(|stars| !stars.is_null()) || data.get("maxCyanStars").is_some_and(|stars| !stars.is_null()) {
+                    return Err(lang.text("Esculturas Ayatan precisam das estrelas encaixadas: anuncie pelo site.", "Ayatan sculptures need their socketed stars: list them on the site.").to_owned());
+                }
+                // Exactly the variant asked for; without one, the item's first (parts "blueprint").
                 let subtypes = data["subtypes"].as_array().cloned().unwrap_or_default();
-                let chosen = subtype.as_ref().and_then(|wanted| subtypes.iter().find(|known| known.as_str() == Some(wanted.as_str()))).or(subtypes.first());
+                let chosen = match &subtype {
+                    Some(wanted) => Some(subtypes.iter().find(|known| known.as_str() == Some(wanted.as_str())).ok_or_else(|| format!("{} {wanted}.",
+                        lang.text("O warframe.market não oferece esta variante:", "warframe.market does not offer this variant:")))?),
+                    None => subtypes.first(),
+                };
                 if let Some(chosen) = chosen {
                     body["subtype"] = chosen.clone();
                 }

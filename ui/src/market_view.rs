@@ -116,8 +116,11 @@ fn my_orders(ui: &mut Ui, page: &mut Page, account: &Account, orders: &[MyOrder]
                 if ui.add_enabled(!busy && changed, egui::Button::new(lang.text("Salvar", "Save"))).clicked() {
                     account.run(Action::Update { id: order.id.clone(), platinum: draft.0, quantity: draft.1, visible: draft.2 });
                 }
-                if ui.add_enabled(!busy, egui::Button::new(if order.kind == "sell" { lang.text("Vendi 1", "Sold 1") } else { lang.text("Comprei 1", "Bought 1") })).clicked() {
-                    account.run(Action::Close { id: order.id.clone(), quantity: 1 });
+                // The market closes whole lots.
+                let lot = order.per_trade.unwrap_or(1).max(1).min(order.quantity.max(1));
+                let done = format!("{} {lot}", if order.kind == "sell" { lang.text("Vendi", "Sold") } else { lang.text("Comprei", "Bought") });
+                if ui.add_enabled(!busy, egui::Button::new(done)).clicked() {
+                    account.run(Action::Close { id: order.id.clone(), quantity: lot });
                 }
                 let confirming = page.confirm_delete.as_deref() == Some(order.id.as_str());
                 let label = if confirming { lang.text("Confirmar exclusão", "Confirm delete") } else { lang.text("Excluir", "Delete") };

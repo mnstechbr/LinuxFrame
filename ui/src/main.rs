@@ -204,6 +204,9 @@ struct LinuxFrame {
     assistant: overlay::Assistant,
     /// Account quantity by canonical id, from the last snapshot.
     stock: std::collections::HashMap<String, u64>,
+    /// Ids of catalog items the snapshot did not cover, and whether it covered the blueprints.
+    unsure: std::collections::HashSet<String>,
+    recipes_covered: bool,
     /// Mastery affinity by item (`XPInfo`).
     xp: std::collections::HashMap<String, u64>,
     /// Relic rewards and farmable items were queued for pricing once the drop tables loaded.
@@ -308,7 +311,7 @@ impl LinuxFrame {
             account_loaded: false, live: Arc::new(Mutex::new(Live::Off)), synced: None, history, pricing, stats: None,
             farm: farm::Farm::new(&cc.egui_ctx, home_cache().join("drops"), true),
             farm_page: farm_view::FarmPage::with(prefs),
-            assistant: overlay::Assistant::new(backdrop), farm_priced: false, stock: Default::default(), xp: Default::default(), currencies: Default::default(), error: None,
+            assistant: overlay::Assistant::new(backdrop), farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
             mod_category: mod_filter::Category::All, mod_sort: mod_filter::Sort::Name, sort_descending: false,
             tab: args.profile, profile_item: None, market_options: profile::MarketOptions::default(), mod_rank: None,
             market: market::Market::new(&cc.egui_ctx),
@@ -386,7 +389,12 @@ impl LinuxFrame {
         self.xp.clone_from(&account.xp);
         self.synced = account.synced;
         match catalog::load(&account, self.language, self.catalog.as_deref().unwrap_or(catalog::BUILT_IN)) {
-            Ok(items) => self.items = items,
+            Ok(items) => {
+                self.unsure = items.iter().filter(|item| item.status == Presence::Unknown)
+                    .flat_map(|item| item.ids.iter().map(|id| profile_data::item_key(id))).collect();
+                self.recipes_covered = account.groups.contains("Recipes");
+                self.items = items;
+            }
             Err(error) => {
                 self.error = Some(format!("{} {error}", self.language.text("Falha ao ler o catálogo.", "Could not read the catalog.")));
                 return;
@@ -400,7 +408,7 @@ impl LinuxFrame {
         }
         self.focus = selected.as_ref().and_then(|id| self.items.iter().position(|item| &item.ids[0] == id));
         if let (Some(history), Some(time), true) = (self.history.as_mut(), account.synced, self.account_loaded) {
-            if let Err(error) = history.record(&account.revision, time, &self.currencies, account.stock()) {
+            if let Err(error) = history.record(&account.revision, time, &self.currencies, account.stock(), &history::Coverage { group_of: &account.group_of, complete: &account.groups }) {
                 self.error = Some(format!("{} {error}", self.language.text("Falha ao gravar o histórico.", "Could not save the history.")));
             }
         }
@@ -687,8 +695,14 @@ impl LinuxFrame {
             self.refresh_prices();
         }
         // Image cache: thumbnails come back on demand after clearing.
+        // Files the app downloaded: all of its own cache folder; in a folder the player chose
+        // (--art-dir), only the catalog's image names and the wiki's hashed files.
+        let own = self.art_dir == home_cache().join("images");
+        let names: std::collections::HashSet<&str> = self.items.iter().filter_map(|item| item.image.as_deref()).collect();
+        let managed = |entry: &std::fs::DirEntry| entry.file_type().is_ok_and(|kind| kind.is_file()) && entry.file_name().to_str().is_some_and(|name|
+            own || names.contains(name) || name.starts_with("wiki-") && name.ends_with(".image"));
         let usage = *self.art_usage.get_or_insert_with(|| std::fs::read_dir(&self.art_dir).map(|entries| entries.flatten()
-            .filter_map(|entry| entry.metadata().ok().filter(std::fs::Metadata::is_file))
+            .filter(|entry| managed(entry)).filter_map(|entry| entry.metadata().ok())
             .fold((0, 0), |(count, bytes), meta| (count + 1, bytes + meta.len()))).unwrap_or_default());
         let mut clear = false;
         section(ui, lang.text("Cache de imagens", "Image cache"), &mut |ui| {
@@ -700,10 +714,7 @@ impl LinuxFrame {
         });
         if clear {
             if let Ok(entries) = std::fs::read_dir(&self.art_dir) {
-                // Only images: the folder may be one the player chose with --art-dir.
-                let image = |path: &Path| path.extension().and_then(|extension| extension.to_str())
-                    .is_some_and(|extension| ["png", "jpg", "jpeg", "webp"].contains(&extension.to_ascii_lowercase().as_str()));
-                for entry in entries.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()) && image(&entry.path())) {
+                for entry in entries.flatten().filter(|entry| managed(entry)) {
                     let _ = std::fs::remove_file(entry.path());
                 }
             }
@@ -1182,7 +1193,9 @@ impl eframe::App for LinuxFrame {
         let lang = self.language;
         lang.install(ctx);
         let tables = self.farm.tables();
-        let data = overlay::Data { stock: &self.stock, loaded: self.account_loaded, prices: &self.pricing.prices, tables: tables.as_deref(), lang };
+        let (unsure, recipes) = (&self.unsure, self.recipes_covered);
+        let covered = move |id: &str| !unsure.contains(id) && (recipes || !id.contains("/Recipes/"));
+        let data = overlay::Data { stock: &self.stock, loaded: self.account_loaded, covered: &covered, prices: &self.pricing.prices, tables: tables.as_deref(), lang };
         if self.assistant.calibrating() {
             egui::CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| self.assistant.show_calibration(ui, &data));
             self.preview_event(ctx);
@@ -1678,7 +1691,7 @@ fn record(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
     let save = |history: &mut history::History| -> Result<(), Box<dyn std::error::Error>> {
         let account = Account::load(&file)?;
         let Some(time) = account.synced else { return Ok(()) };
-        if history.record(&account.revision, time, &balances_of(&account), account.stock())? {
+        if history.record(&account.revision, time, &balances_of(&account), account.stock(), &history::Coverage { group_of: &account.group_of, complete: &account.groups })? {
             println!("Sincronização {} gravada.", account.revision);
         }
         Ok(())

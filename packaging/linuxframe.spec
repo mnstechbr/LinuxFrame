@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.2
+Version:        0.1.3
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -48,6 +48,16 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Sun Nov 29 2026 mnstechbr - 0.1.3-1
+- History: a snapshot that skips an inventory group no longer records losses and gains;
+  the reward strip says ownership is unknown for parts the snapshot did not cover.
+- Farm: relic routes say where to farm more of the relic (missions, bounties, Kuva);
+  the suggested plan skips vaulted routes; the owned refinement with the best chance is used;
+  the real pace counts missions without a drop.
+- Reward strip: card slots come from the game's grid, so split or missing names keep their place.
+- Market: exact variant or an error, Ayatan sculptures refused, "Sold" closes whole lots.
+- Thumbnail cleanup only touches files the app downloaded.
+
 * Sun Nov 29 2026 mnstechbr - 0.1.2-1
 - Reward assistant marks ambiguous cards as not recognized instead of guessing, keeps their place,
   waits for EE.log if the game has not run yet and shows in Settings whether it is watching.

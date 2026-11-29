@@ -32,6 +32,7 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
     let start = Instant::now();
     let mut first = true;
     let mut last: Option<Vec<String>> = None;
+    let mut stable = 0;
     while start.elapsed() < READ_FOR {
         let started = Instant::now();
         match game.capture() {
@@ -41,8 +42,10 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
                 let names: Vec<String> = readings.iter().map(|reading| reading.reward.clone()).collect();
                 note(format!("leitura em {} ms: {names:?}", started.elapsed().as_millis()));
                 if !names.is_empty() {
-                    // Stable and complete: done. Unrecognized cards keep being read until time runs out.
-                    if last.as_ref() == Some(&names) && names.iter().all(|name| !name.is_empty()) {
+                    // Stable over three reads and complete: done. Unrecognized cards keep being
+                    // read until time runs out.
+                    stable = if last.as_ref() == Some(&names) { stable + 1 } else { 0 };
+                    if stable >= 2 && names.iter().all(|name| !name.is_empty()) {
                         return;
                     }
                     let window = [capture.x, capture.y, capture.image.width() as i32, capture.image.height() as i32];
@@ -73,6 +76,7 @@ struct Found {
 pub struct Data<'a> {
     pub stock: &'a HashMap<String, u64>,
     pub loaded: bool,
+    pub covered: &'a dyn Fn(&str) -> bool,
     pub prices: &'a HashMap<String, Price>,
     pub tables: Option<&'a Tables>,
     pub lang: Language,
@@ -220,7 +224,7 @@ impl Assistant {
         let found = lock(&self.found).clone().filter(|found| self.backdrop.is_some() || found.at.elapsed() < SHOWN_FOR);
         if found.as_ref() != self.shown.as_ref().map(|(found, ..)| found) {
             self.shown = found.map(|found| {
-                let context = rewards::Context { stock: data.stock, loaded: data.loaded, prices: data.prices, tables: data.tables, lang: data.lang };
+                let context = rewards::Context { stock: data.stock, loaded: data.loaded, covered: data.covered, prices: data.prices, tables: data.tables, lang: data.lang };
                 let cards: Vec<Card> = found.readings.iter().map(|reading| rewards::card(&reading.reward, &context)).collect();
                 (found, cards)
             });
