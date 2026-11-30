@@ -242,6 +242,7 @@ pub fn float_above(title: &str) -> Result<bool, Box<dyn std::error::Error>> {
     let (connection, screen) = x11rb::connect(None)?;
     let root = connection.setup().roots[screen].root;
     let pid = connection.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
+    let clients = connection.intern_atom(false, b"_NET_CLIENT_LIST")?.reply()?.atom;
     let started = std::time::Instant::now();
     while started.elapsed() < Duration::from_secs(5) {
         let mut stack = vec![root];
@@ -250,7 +251,11 @@ pub fn float_above(title: &str) -> Result<bool, Box<dyn std::error::Error>> {
             // Only this process's window (a second LinuxFrame has one with the same title).
             let ours = connection.get_property(false, window, pid, AtomEnum::CARDINAL, 0, 1)?.reply().ok().and_then(|reply| reply.value32()?.next()) == Some(std::process::id());
             if ours && name.windows(title.len()).any(|part| part == title.as_bytes()) {
-                if connection.get_window_attributes(window)?.reply()?.override_redirect {
+                // The window manager can still hold it when its map request crossed ours at startup:
+                // it is then in the taskbar and under the game, so only an unlisted window is done.
+                let managed = connection.get_property(false, root, clients, AtomEnum::WINDOW, 0, 4096)?.reply()
+                    .is_ok_and(|reply| reply.value32().is_some_and(|mut ids| ids.any(|id| id == window)));
+                if connection.get_window_attributes(window)?.reply()?.override_redirect && !managed {
                     connection.configure_window(window, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
                     connection.flush()?;
                     return Ok(false);
