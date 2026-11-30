@@ -124,6 +124,7 @@ pub struct Game {
     pub y: i32,
     pub width: u16,
     pub height: u16,
+    root: u32,
     /// Test hook: a screenshot file stands in for the game window.
     test: Option<RgbImage>,
 }
@@ -135,7 +136,7 @@ impl Game {
         if let Some(path) = std::env::var_os("LINUXFRAME_REWARDS_IMAGE") {
             let image = image::open(path)?.to_rgb8();
             let x = std::env::var("LINUXFRAME_REWARDS_X").ok().and_then(|x| x.parse().ok()).unwrap_or(0);
-            return Ok(Self { connection, window: 0, x, y: 0, width: image.width() as u16, height: image.height() as u16, test: Some(image) });
+            return Ok(Self { connection, window: 0, root: 0, x, y: 0, width: image.width() as u16, height: image.height() as u16, test: Some(image) });
         }
         let root = connection.setup().roots[screen].root;
         let class = |window: Window| -> Option<String> {
@@ -163,7 +164,7 @@ impl Game {
         let window = game.ok_or("janela do Warframe não encontrada")?.0;
         let geometry = connection.get_geometry(window)?.reply()?;
         let origin = connection.translate_coordinates(window, root, 0, 0)?.reply()?;
-        Ok(Self { connection, window, x: i32::from(origin.dst_x), y: i32::from(origin.dst_y), width: geometry.width, height: geometry.height, test: None })
+        Ok(Self { connection, window, root, x: i32::from(origin.dst_x), y: i32::from(origin.dst_y), width: geometry.width, height: geometry.height, test: None })
     }
 
     /// Pixels of a part of the window, in window coordinates.
@@ -171,8 +172,12 @@ impl Game {
         if let Some(image) = &self.test {
             return Ok(imageops::crop_imm(image, u32::from(x), u32::from(y), u32::from(width), u32::from(height)).to_image());
         }
+        self.pixels(self.window, x as i16, y as i16, width, height)
+    }
+
+    fn pixels(&self, drawable: u32, x: i16, y: i16, width: u16, height: u16) -> Result<RgbImage, Box<dyn std::error::Error>> {
         use x11rb::protocol::xproto::{ConnectionExt, ImageFormat};
-        let reply = self.connection.get_image(ImageFormat::Z_PIXMAP, self.window, x as i16, y as i16, width, height, !0)?.reply()?;
+        let reply = self.connection.get_image(ImageFormat::Z_PIXMAP, drawable, x, y, width, height, !0)?.reply()?;
         let (width, height) = (u32::from(width), u32::from(height));
         let stride = reply.data.len() / height.max(1) as usize;
         if stride < width as usize * 4 {
@@ -183,6 +188,15 @@ impl Game {
             let at = y as usize * stride + x as usize * 4;
             image::Rgb([reply.data[at + 2], reply.data[at + 1], reply.data[at]])
         }))
+    }
+
+    /// The screen over the game window, with whatever is drawn above it (the strip): what the
+    /// player sees.
+    pub fn grab_screen(&self) -> Result<RgbImage, Box<dyn std::error::Error>> {
+        if self.test.is_some() {
+            return self.grab(0, 0, self.width, self.height);
+        }
+        self.pixels(self.root, self.x as i16, self.y as i16, self.width, self.height)
     }
 
     pub fn capture(&self) -> Result<Capture, Box<dyn std::error::Error>> {

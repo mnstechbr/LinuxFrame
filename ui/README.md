@@ -124,6 +124,10 @@ Com a conta conectada:
 
 O catálogo do site (nomes em português e inglês e o ID do jogo de cada item) fica em `~/.cache/linuxframe/warframe-market-items.json`. Ele só é baixado de novo quando a versão publicada em `/v2/versions` muda. As consultas da conta saem uma por vez, com 0,4 s entre elas, abaixo do limite de 3 por segundo do site. Nada é automático: cada mudança numa oferta é um clique de quem usa.
 
+## Diagnóstico local
+
+Para investigar um problema que aparece e some, crie a pasta `~/.local/share/linuxframe/diagnostico`. Enquanto ela existir, o app grava em `eventos.jsonl` o tempo de cada leitura do assistente, a posição das cartas na faixa, quadros lentos, erros, pânicos e um resumo de memória por minuto, e guarda em `capturas/` a tela de recompensas antes e depois da faixa (as 400 mais recentes). Nada sai do computador. Apague a pasta para desligar.
+
 ## Relatos e apoio
 
 No pé do menu lateral, **Encontrou um problema?** abre uma janela para descrever o que aconteceu. O botão **Abrir no GitHub** abre a página de nova issue de [mnstechbr/LinuxFrame](https://github.com/mnstechbr/LinuxFrame) já preenchida com a descrição, a versão do app, o sistema, a tela e o erro exibido; a pessoa revisa e envia com a própria conta, e o app não guarda nenhum token. **Apoie o projeto** abre a página do GitHub Sponsors.

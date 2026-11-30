@@ -337,6 +337,7 @@ impl Farm {
             loop {
                 if let Err(error) = load_tables(&agent, &cache, &tables) {
                     if let Ok(mut status) = status.lock() {
+                        crate::diag::event("tabelas-erro", serde_json::json!({ "msg": error }));
                         *status = error;
                     }
                 }

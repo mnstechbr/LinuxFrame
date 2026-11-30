@@ -457,6 +457,8 @@ struct Route {
     /// From community guides (research), not from the drop tables.
     guide: bool,
     link: Option<String>,
+    /// For a relic route: the relic's name and every place it drops (empty when vaulted).
+    relic: Option<(String, Vec<String>)>,
 }
 
 fn rotation_text(rotation: Option<char>, lang: Language) -> String {
@@ -611,26 +613,26 @@ fn routes_for(view: &View, names: &[String]) -> Vec<Route> {
                         steps.push(format!("{} {}.", lang.text("Aparece em:", "Found in:"), places.join(", ")));
                     }
                     Route { place: shown, how: lang.text("drop de inimigo", "enemy drop").to_owned(), chance, amount, rate: None,
-                        unit: lang.text("abate", "kill"), loot: true, steps, warning: None, also: None, phase, guide: false, link: None }
+                        unit: lang.text("abate", "kill"), loot: true, steps, warning: None, also: None, phase, guide: false, link: None, relic: None }
                 }
                 Kind::Bounty { name: bounty, stage, rotation } => Route {
                     place: bounty_name(bounty, lang), how: format!("{}{}", stage_name(stage, lang), rotation_text(*rotation, lang)),
                     steps: vec![format!("{} {}.", lang.text("Pegue a", "Take the"), bounty_name(bounty, lang)),
                         format!("{} {}.", lang.text("A recompensa sai na", "The reward comes at"), stage_name(stage, lang))],
                     chance, amount, rate: Some(chance * amount as f64 / routes::BOUNTY_MINUTES), unit: lang.text("missão", "bounty"),
-                    loot: false, warning: None, also: None, phase: level_phase(bounty), guide: false, link: None,
+                    loot: false, warning: None, also: None, phase: level_phase(bounty), guide: false, link: None, relic: None,
                 },
                 Kind::Activity { name: activity, rotation } => {
                     let place = match activity.as_str() { "Arbitrations" => lang.text("Arbitragens", "Arbitrations").to_owned(), "Sortie" => lang.text("Surtida", "Sortie").to_owned(), _ => activity.clone() };
                     Route { steps: vec![format!("{} {place}{}.", lang.text("Faça", "Play"), rotation_text(*rotation, lang))], place,
                         how: lang.text("atividade", "activity").to_owned(), chance, amount, rate: None, unit: lang.text("recompensa", "reward"),
-                        loot: false, warning: None, also: None, phase: activity_phase(activity), guide: false, link: None }
+                        loot: false, warning: None, also: None, phase: activity_phase(activity), guide: false, link: None, relic: None }
                 }
                 Kind::Syndicate { name: syndicate, standing } => Route {
                     place: format!("{} {syndicate}", lang.text("Sindicato", "Syndicate")), how: lang.text("troca por reputação", "standing trade").to_owned(),
                     steps: vec![format!("{} {} {} {syndicate} {}.", lang.text("Junte", "Earn"), lang.number(*standing), lang.text("de reputação com", "standing with"),
                         lang.text("e troque no sindicato", "and trade at the syndicate"))],
-                    chance, amount, rate: None, unit: lang.text("troca", "trade"), loot: false, warning: None, also: None, phase: 1, guide: false, link: None,
+                    chance, amount, rate: None, unit: lang.text("troca", "trade"), loot: false, warning: None, also: None, phase: 1, guide: false, link: None, relic: None,
                 },
             };
             found.push(route);
@@ -659,7 +661,7 @@ fn routes_for(view: &View, names: &[String]) -> Vec<Route> {
             steps.push(mission_step(&mode, rewards[0].0, lang));
         }
         found.push(Route { steps, how, place, chance, amount, rate, unit: lang.text("recompensa", "reward"), loot: false, warning: None,
-            also: also_here(tables, &planet, &node, &name, lang), phase: planet_phase(&planet), guide: false, link: None });
+            also: also_here(tables, &planet, &node, &name, lang), phase: planet_phase(&planet), guide: false, link: None, relic: None });
     }
     // The player's pace stretches or shrinks the estimated mission times.
     for route in found.iter_mut().filter(|route| !route.guide) {
@@ -705,7 +707,7 @@ fn guide_routes(key: &str, lang: Language, loot: bool) -> Vec<Route> {
         Route {
             place: pick(&guide.place), how: pick(&guide.how), chance: 1., amount: guide.per_run.map_or(0, |amount| amount as u64), rate,
             unit: lang.text("partida", "run"), loot, steps: guide.steps.iter().map(pick).collect(), warning: None, also: None,
-            phase: guide.phase.min(3), guide: true, link: guide.source.clone(),
+            phase: guide.phase.min(3), guide: true, link: guide.source.clone(), relic: None,
         }
     }).collect()
 }
@@ -815,7 +817,10 @@ fn relic_route(view: &View, tables: &Tables, relic: &str, item: &str, now: i64) 
         (Some(state), _) => {
             steps.push(format!("{} {shown} {} ({} {}).", lang.text("Use a", "Use the"), lang.text("que você já tem", "you already have"),
                 owned[state], refinement(state, lang)));
-            if !places.is_empty() {
+            if places.is_empty() {
+                steps.push(lang.text("Para ter mais: esta relíquia está no cofre e não cai em missões agora. Só pelo Ressurgimento Prime (Varzia, quando ela voltar) ou trocando com jogadores.",
+                    "To get more: this relic is vaulted and does not drop now. Only via Prime Resurgence (Varzia, when it returns) or trading.").to_owned());
+            } else {
                 steps.push(format!("{} {}.", lang.text("Para ter mais desta relíquia:", "To get more of this relic:"), others(0)));
             }
         }
@@ -857,9 +862,9 @@ fn relic_route(view: &View, tables: &Tables, relic: &str, item: &str, now: i64) 
         Some(Kind::Mission { planet, .. }) if best_owned.is_none() => planet_phase(planet),
         _ => 0,
     };
-    Route { place: shown, how: format!("{} {}", lang.text("relíquia", "relic"), TIERS[tier]), chance: share(best_owned.map_or(chances[0], |state| chances[state])),
+    Route { place: shown.clone(), how: format!("{} {}", lang.text("relíquia", "relic"), TIERS[tier]), chance: share(best_owned.map_or(chances[0], |state| chances[state])),
         amount: 1, rate, unit: if view.prefs.group { lang.text("rodada em grupo", "group round") } else { lang.text("relíquia", "relic") },
-        loot: false, steps, warning, also: None, phase: tier_phase.max(place_phase), guide: false, link: None }
+        loot: false, steps, warning, also: None, phase: tier_phase.max(place_phase), guide: false, link: None, relic: Some((shown, places)) }
 }
 
 /// Where a relic drops, in words: missions by expected minutes per relic, then bounties and activities.
@@ -911,10 +916,35 @@ const METHOD_EN: &str = "Chances from the official drop tables. Estimated time: 
 
 fn plan_card(ui: &mut Ui, lang: Language, route: &Route, title: &str, resource: bool, mod_item: bool) {
     block(ui, title, |ui| {
+        // A relic's name opens where to farm the relic itself.
+        let open_id = egui::Id::new(("onde-farmar-reliquia", &route.place));
+        let mut open = ui.data(|data| data.get_temp::<bool>(open_id).unwrap_or(false));
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(&route.place).font(pixel(18.)).color(TEAL));
+            let name = ui.add(egui::Label::new(RichText::new(&route.place).font(pixel(18.)).color(TEAL)).sense(egui::Sense::click()));
+            if route.relic.is_some() {
+                if name.on_hover_text(lang.text("Onde farmar esta relíquia", "Where to farm this relic")).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    open = !open;
+                }
+            }
             ui.label(RichText::new(&route.how).size(12.).color(MUTED));
         });
+        if let Some((relic, places)) = &route.relic {
+            let toggle = ui.add(egui::Label::new(RichText::new(format!("{} {relic}", if open { lang.text("Ocultar onde farmar a", "Hide where to farm the") } else { lang.text("Ver onde farmar a", "See where to farm the") }))
+                .size(12.).color(TEAL)).sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if toggle.clicked() {
+                open = !open;
+            }
+            if open {
+                if places.is_empty() {
+                    ui.label(RichText::new(lang.text("No cofre: não cai em nenhuma missão agora. Só pelo Ressurgimento Prime (Varzia) ou trocando com jogadores.",
+                        "Vaulted: it drops in no mission now. Only via Prime Resurgence (Varzia) or trading.")).size(12.).color(AMBER));
+                }
+                for place in places {
+                    ui.label(RichText::new(format!("• {place}")).size(12.).color(INK));
+                }
+            }
+            ui.data_mut(|data| data.insert_temp(open_id, open));
+        }
         ui.add_space(4.);
         for (index, text) in route.steps.iter().enumerate() {
             step(ui, index + 1, text);

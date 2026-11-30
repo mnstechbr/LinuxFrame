@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.4
+Version:        0.1.5
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -48,6 +48,11 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Sun Nov 29 2026 mnstechbr - 0.1.5-1
+- Farm: a relic's name opens where to farm the relic; owned vaulted relics say how to get more.
+- Local diagnostics, only where ~/.local/share/linuxframe/diagnostico exists: reward-screen
+  timings, readings, strip placement and captures; slow frames, errors, panics and memory.
+
 * Sun Nov 29 2026 mnstechbr - 0.1.4-1
 - Closing the window keeps LinuxFrame in the system tray; the tray reopens it or quits.
   Opening the app again brings back the running one.

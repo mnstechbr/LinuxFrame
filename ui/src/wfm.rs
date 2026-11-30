@@ -195,6 +195,9 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).http_status_as_error(false).build().into();
     let mut client = Client { agent, token: load_token(), last: None, lang: Language::current(ctx) };
     let done = |result: Result<String, String>| {
+        if let Err(error) = &result {
+            crate::diag::event("mercado-erro", serde_json::json!({ "msg": error }));
+        }
         let mut state = lock(state);
         state.busy = false;
         state.message = Some(match result {

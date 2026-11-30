@@ -30,10 +30,31 @@ const POLL: Duration = Duration::from_millis(250);
 /// readings end it.
 fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidates: &[reward_screen::Candidate], found: &Mutex<Option<Found>>, ctx: &Context, note: &dyn Fn(String)) {
     let start = Instant::now();
+    let screen = crate::diag::now_ms() as u64;
     let mut first = true;
     let mut last: Option<Vec<String>> = None;
     let mut stable = 0;
+    let mut reads = 0;
+    // Diagnostics: what the player saw with the strip on top, half a second after it got cards.
+    let mut shot_at: Option<Instant> = None;
+    let finish = |reads: u32, last: &Option<Vec<String>>, complete: bool, shot_at: Option<Instant>| {
+        crate::diag::event("leitura-fim", serde_json::json!({
+            "tela": screen, "ms": start.elapsed().as_millis() as u64, "leituras": reads, "completa": complete, "nomes": last }));
+        // The screenshot with the strip is still due: take it before leaving.
+        if let Some(at) = shot_at {
+            std::thread::sleep(Duration::from_millis(500).saturating_sub(at.elapsed()));
+            if let Ok(image) = game.grab_screen() {
+                crate::diag::capture(&format!("{screen}-com-faixa"), image);
+            }
+        }
+    };
     while start.elapsed() < READ_FOR {
+        if shot_at.is_some_and(|at| at.elapsed() >= Duration::from_millis(500)) {
+            shot_at = None;
+            if let Ok(image) = game.grab_screen() {
+                crate::diag::capture(&format!("{screen}-com-faixa"), image);
+            }
+        }
         let started = Instant::now();
         match game.capture() {
             Err(error) => note(format!("captura falhou: {error}")),
@@ -41,11 +62,16 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
                 let readings = reward_screen::read_rewards(&capture.image, ocr, candidates);
                 let names: Vec<String> = readings.iter().map(|reading| reading.reward.clone()).collect();
                 note(format!("leitura em {} ms: {names:?}", started.elapsed().as_millis()));
+                reads += 1;
+                crate::diag::event("leitura", serde_json::json!({ "tela": screen, "ms": started.elapsed().as_millis() as u64, "desde_inicio": start.elapsed().as_millis() as u64,
+                    "nomes": names, "centros": readings.iter().map(|reading| reading.center.round()).collect::<Vec<_>>(),
+                    "janela": [capture.x, capture.y, capture.image.width(), capture.image.height()] }));
                 if !names.is_empty() {
                     // Stable over three reads and complete: done. Unrecognized cards keep being
                     // read until time runs out.
                     stable = if last.as_ref() == Some(&names) { stable + 1 } else { 0 };
                     if stable >= 2 && names.iter().all(|name| !name.is_empty()) {
+                        finish(reads, &Some(names), true, shot_at);
                         return;
                     }
                     let window = [capture.x, capture.y, capture.image.width() as i32, capture.image.height() as i32];
@@ -54,6 +80,11 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
                     if first {
                         // Latency from the screen showing up to the strip having its cards.
                         note(format!("faixa pronta {} ms após detectar a tela", start.elapsed().as_millis()));
+                        crate::diag::event("faixa-pronta", serde_json::json!({ "tela": screen, "ms": start.elapsed().as_millis() as u64 }));
+                        if crate::diag::on() {
+                            crate::diag::capture(&format!("{screen}-tela"), capture.image.clone());
+                            shot_at = Some(Instant::now());
+                        }
                         first = false;
                     }
                     last = Some(names);
@@ -62,6 +93,7 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
         }
         std::thread::sleep(Duration::from_millis(120));
     }
+    finish(reads, &last, false, shot_at);
 }
 
 /// What the reader found: names in the game's order and the game window (x, y, width, height).
@@ -91,13 +123,15 @@ pub struct Assistant {
     /// Whether the strip window was made unmanaged (once, when it first appears).
     floated: bool,
     shown: Option<(Found, Vec<Card>)>,
+    /// The reading last written to the diagnostics, by when it was found.
+    logged: Option<Instant>,
     /// Calibration: a screenshot of the reward screen, read once and drawn in the main window.
     backdrop: Option<(RgbImage, Option<TextureHandle>)>,
 }
 
 impl Assistant {
     pub fn new(backdrop: Option<RgbImage>) -> Self {
-        Self { found: Arc::default(), started: false, floated: false, shown: None, backdrop: backdrop.map(|image| (image, None)) }
+        Self { found: Arc::default(), started: false, floated: false, shown: None, logged: None, backdrop: backdrop.map(|image| (image, None)) }
     }
 
     pub fn calibrating(&self) -> bool {
@@ -141,6 +175,7 @@ impl Assistant {
                 if let Some(Ok(mut file)) = notes.as_deref().map(|path| std::fs::OpenOptions::new().create(true).append(true).open(path)) {
                     let _ = writeln!(file, "LinuxFrame: {text}");
                 }
+                crate::diag::event("assistente", serde_json::json!({ "msg": text }));
             };
             let clear = || {
                 *lock(&found) = None;
@@ -283,6 +318,16 @@ impl Assistant {
             (pos2(x as f32 / native, top), vec2(width as f32 / native, (rewards::CARD_HEIGHT + 30.) * k), centers, k, cards)
         });
         let (position, size) = content.as_ref().map_or((pos2(-10_000., -10_000.), vec2(16., 16.)), |(position, size, ..)| (*position, *size));
+        // Diagnostics: where the strip and its cards went, once per reading shown.
+        if let (Some((position, size, centers, k, cards)), Some((found, _))) = (&content, &self.shown) {
+            if self.logged != Some(found.at) {
+                self.logged = Some(found.at);
+                crate::diag::event("faixa-desenhada", serde_json::json!({
+                    "atraso_ms": found.at.elapsed().as_millis() as u64, "pos": [position.x, position.y], "tamanho": [size.x, size.y], "escala": k, "ppp": native,
+                    "centros_tela": centers.iter().map(|center| (position.x + center).round()).collect::<Vec<_>>(),
+                    "cartas": cards.iter().map(|card| serde_json::json!({ "nome": card.name, "conhecida": card.known, "platina": card.platinum, "ducados": card.ducats, "tem": card.owned })).collect::<Vec<_>>() }));
+            }
+        }
         let builder = ViewportBuilder::default().with_title(STRIP_TITLE).with_app_id("local.LinuxFrame")
             .with_decorations(false).with_transparent(true).with_always_on_top().with_mouse_passthrough(true)
             .with_taskbar(false).with_active(false).with_resizable(false)

@@ -2,6 +2,7 @@ mod art;
 mod card_layout;
 mod catalog;
 mod design;
+mod diag;
 mod guide_sources;
 mod guides;
 mod farm;
@@ -154,7 +155,7 @@ struct Preview {
     requested: bool,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Page {
     Inventory,
     Farm,
@@ -207,6 +208,10 @@ struct LinuxFrame {
     tray: Option<Arc<std::sync::atomic::AtomicU8>>,
     /// The player chose to quit from the tray: the close is not turned into hiding.
     quitting: bool,
+    /// Diagnostics: frame times (ms) since the last summary, when it was, and the last error logged.
+    frames: Vec<f32>,
+    summary_at: Instant,
+    error_logged: Option<String>,
     /// Account quantity by canonical id, from the last snapshot.
     stock: std::collections::HashMap<String, u64>,
     /// Ids of catalog items the snapshot did not cover, and whether it covered the blueprints.
@@ -316,7 +321,7 @@ impl LinuxFrame {
             account_loaded: false, live: Arc::new(Mutex::new(Live::Off)), synced: None, history, pricing, stats: None,
             farm: farm::Farm::new(&cc.egui_ctx, home_cache().join("drops"), true),
             farm_page: farm_view::FarmPage::with(prefs),
-            tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false,
+            tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false, frames: Vec::new(), summary_at: Instant::now(), error_logged: None,
             assistant: overlay::Assistant::new(backdrop), farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
             mod_category: mod_filter::Category::All, mod_sort: mod_filter::Sort::Name, sort_descending: false,
             tab: args.profile, profile_item: None, market_options: profile::MarketOptions::default(), mod_rank: None,
@@ -1216,7 +1221,41 @@ impl eframe::App for LinuxFrame {
         [0.; 4]
     }
 
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        let started = Instant::now();
+        self.frame(ctx, frame);
+        if diag::on() {
+            self.diagnostics(started.elapsed().as_secs_f32() * 1000.);
+        }
+    }
+}
+
+impl LinuxFrame {
+    /// Diagnostics: slow frames, errors shown and a summary a minute.
+    fn diagnostics(&mut self, ms: f32) {
+        use serde_json::json;
+        if ms > 100. {
+            diag::event("quadro-lento", json!({ "ms": ms.round(), "pagina": format!("{:?}", self.page) }));
+        }
+        self.frames.push(ms);
+        if self.error != self.error_logged {
+            self.error_logged.clone_from(&self.error);
+            if let Some(error) = &self.error {
+                diag::event("erro", json!({ "msg": error, "pagina": format!("{:?}", self.page) }));
+            }
+        }
+        if self.summary_at.elapsed() >= Duration::from_secs(60) {
+            self.summary_at = Instant::now();
+            let mut frames = std::mem::take(&mut self.frames);
+            frames.sort_by(f32::total_cmp);
+            let at = |share: f32| frames.get(((frames.len() as f32 - 1.) * share) as usize).copied().unwrap_or(0.);
+            diag::event("resumo", json!({ "quadros": frames.len(), "p50_ms": at(0.5), "p95_ms": at(0.95), "max_ms": at(1.),
+                "rss_kb": diag::rss_kb(), "pagina": format!("{:?}", self.page), "precos": self.pricing.prices.len(),
+                "tabelas": self.farm.tables().is_some(), "inventario": self.account_loaded }));
+        }
+    }
+
+    fn frame(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.tray_requests(ctx);
         if let Some(body) = self.catalog_updates.as_ref().and_then(|updates| updates.try_recv().ok()) {
             self.catalog = Some(body);
@@ -1732,6 +1771,7 @@ fn record(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
         let Some(time) = account.synced else { return Ok(()) };
         if history.record(&account.revision, time, &balances_of(&account), account.stock(), &history::Coverage { group_of: &account.group_of, complete: &account.groups })? {
             println!("Sincronização {} gravada.", account.revision);
+            diag::event("sincronizacao", serde_json::json!({ "revisao": account.revision, "itens": account.stock().len(), "grupos_completos": account.groups.len(), "rss_kb": diag::rss_kb() }));
         }
         Ok(())
     };
@@ -1781,6 +1821,8 @@ fn main() -> eframe::Result<()> {
         libc::mallopt(libc::M_ARENA_MAX, 2);
     }
     let mut args = Args::parse();
+    diag::catch_panics();
+    diag::event("inicio", serde_json::json!({ "versao": env!("CARGO_PKG_VERSION"), "args": std::env::args().skip(1).collect::<Vec<_>>() }));
     if args.install {
         if let Err(error) = install::install(args.inventory.as_deref(), args.art_dir.as_deref()) {
             eprintln!("Falha na instalação: {error}");
