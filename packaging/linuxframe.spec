@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.8
+Version:        0.1.9
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -45,6 +45,10 @@ desktop-file-install --dir=%{buildroot}%{_datadir}/applications local.LinuxFrame
 %{_datadir}/icons/hicolor/256x256/apps/linuxframe.png
 
 %changelog
+* Mon Nov 30 2026 mnstechbr - 0.1.9-1
+- Combos: the card shows as the mission loads; EE.log now names the passive with ".lua" and the
+  card waited for the inventory at the end of the mission.
+
 * Mon Nov 30 2026 mnstechbr - 0.1.8-1
 - The reward strip no longer shows in the taskbar when the window manager kept it managed
   after startup; it is checked against the client list and floated again.

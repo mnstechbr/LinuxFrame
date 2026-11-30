@@ -60,6 +60,7 @@ fn frame_of(path: &str) -> Option<&'static Frame> {
 /// EE.log: one of these Warframes started loading (its passive), so it just entered the game.
 pub fn loaded_in_log(line: &str) -> Option<&'static Frame> {
     let path = line.split("Spot-loading ").nth(1)?.split_whitespace().next()?;
+    let path = path.strip_suffix(".lua").unwrap_or(path);
     path.ends_with("Passive").then(|| frame_of(path)).flatten()
 }
 
@@ -443,6 +444,9 @@ mod tests {
         assert_eq!(frame_of("/Lotus/Powersuits/Alchemist/LavosPrime").map(|frame| frame.name), Some("LAVOS"));
         assert!(frame_of("/Lotus/Powersuits/Rhino/Rhino").is_none());
         let line = "25.711 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/PagemasterPassive";
+        assert_eq!(loaded_in_log(line).map(|frame| frame.name), Some("DANTE"));
+        // As the game writes it now (EE.log of 2026-11-30).
+        let line = "12.216 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/PagemasterPassive.lua (root-type: /Lotus/Powersuits/Pagemaster/PagemasterBaseSuit)";
         assert_eq!(loaded_in_log(line).map(|frame| frame.name), Some("DANTE"));
         assert!(loaded_in_log("1.0 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/Abilities").is_none());
     }
