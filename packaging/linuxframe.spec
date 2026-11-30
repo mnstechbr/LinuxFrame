@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.5
+Version:        0.1.6
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -48,6 +48,12 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Mon Nov 30 2026 mnstechbr - 0.1.6-1
+- On-screen combos: a small card with Dante's and Lavos' combos (keys and effect) over the
+  focused game, following keys 1-4 as they are pressed; size and position in Settings.
+- The inventory export names the Warframe of the active loadout.
+- The reward strip no longer stays in the taskbar while the app is in the tray.
+
 * Sun Nov 29 2026 mnstechbr - 0.1.5-1
 - Farm: a relic's name opens where to farm the relic; owned vaulted relics say how to get more.
 - Local diagnostics, only where ~/.local/share/linuxframe/diagnostico exists: reward-screen

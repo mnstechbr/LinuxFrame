@@ -302,11 +302,26 @@ impl Assistant {
             self.floated = true;
             let ctx = ctx.clone();
             let _ = std::thread::Builder::new().name("faixa-acima".into()).spawn(move || {
-                if let Err(error) = reward_screen::float_above(STRIP_TITLE) {
-                    eprintln!("faixa: {error}");
+                // egui ignores with_taskbar(false) on X11, so a managed strip shows in the taskbar
+                // (and stays there with the app in the tray). It has been seen managed again some
+                // time after starting, so keep checking, not only once.
+                let mut first = true;
+                loop {
+                    match reward_screen::float_above(STRIP_TITLE) {
+                        Ok(changed) => {
+                            if changed && !first {
+                                crate::diag::event("assistente", serde_json::json!({ "msg": "faixa refeita fora da tela de recompensas" }));
+                            }
+                            // Remapping the window drops what was drawn in it: draw it again.
+                            if changed {
+                                ctx.request_repaint();
+                            }
+                        }
+                        Err(error) => eprintln!("faixa: {error}"),
+                    }
+                    first = false;
+                    std::thread::sleep(Duration::from_secs(5));
                 }
-                // Remapping the window drops what was drawn in it: draw it again.
-                ctx.request_repaint();
             });
         }
         let native = ctx.native_pixels_per_point().unwrap_or(1.);

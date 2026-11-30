@@ -74,6 +74,9 @@ pub struct Export {
     /// Account balances (credits, platinum, Endo) under their inventory field names.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub moedas: BTreeMap<String, u64>,
+    /// The Warframe of the active loadout (its ItemType), when the document has the loadouts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warframe_atual: Option<String>,
 }
 
 impl Export {
@@ -113,6 +116,18 @@ impl Snapshot {
         Some(Self { fields, revision })
     }
 
+    /// The Warframe in the active NORMAL loadout: CurrentLoadOutIds names the presets in use,
+    /// the preset's `s` slot holds the suit's ItemId, and Suits gives its ItemType.
+    fn active_suit(&self) -> Option<String> {
+        let current: Vec<String> = self.fields.get("CurrentLoadOutIds")?.as_array()?.iter().filter_map(oid).collect();
+        let preset = self.fields.get("LoadOutPresets")?.get("NORMAL")?.as_array()?.iter()
+            .find(|preset| preset.get("ItemId").and_then(oid).is_some_and(|id| current.contains(&id)))?;
+        let suit = oid(preset.get("s")?.get("ItemId")?)?;
+        self.fields.get("Suits")?.as_array()?.iter()
+            .find(|entry| entry.get("ItemId").and_then(oid).as_deref() == Some(suit.as_str()))?
+            .get("ItemType")?.as_str().map(str::to_owned)
+    }
+
     pub fn account_reference(&self) -> Value {
         self.fields["Created"].clone()
     }
@@ -132,6 +147,7 @@ impl Snapshot {
             moedas: CURRENCIES.split_whitespace()
                 .filter_map(|field| Some((field.to_owned(), self.fields.get(field)?.as_u64()?)))
                 .collect(),
+            warframe_atual: self.active_suit(),
         };
         collect(&self.fields, "", &mut export);
         if !export.pendencias.is_empty() {

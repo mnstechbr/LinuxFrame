@@ -70,6 +70,10 @@ Cada rota mostra a chance, as tentativas para 90%, o tempo esperado por unidade 
 
 Com o LinuxFrame aberto (pode estar minimizado), a escolha de recompensa da fissura ganha uma faixa sob as cartas, com platina, ducados, posse e conjunto de cada carta. Pelo EE.log do Warframe o app sabe quando a missão é de fissura; só nela confere o título da tela algumas vezes por segundo e, quando a escolha abre, captura a janela do jogo e lê os nomes com o Tesseract (`tesseract` com o pacote `eng`; com `tesseract-langpack-por` lê melhor nomes em português). O app roda pelo X11 (XWayland) para a faixa poder ficar acima do jogo.
 
+## Combos na tela
+
+Com o Dante ou o Lavos equipado e o jogo em foco, um cartão pequeno mostra as teclas de cada combo e o efeito, e acompanha as teclas 1 a 4 conforme você aperta (ordem das Verses do Dante; elementos segurados do Lavos). O Warframe vem do loadout ativo no inventário ou do EE.log quando ele carrega no jogo. Tamanho e posição ficam em Configurações → Combos na tela.
+
 ## Idioma
 
 Use **Configurações** no menu lateral para alternar entre português e inglês. Selecionar um idioma salva a preferência em `$XDG_CONFIG_HOME/linuxframe/settings.json` ou `~/.config/linuxframe/settings.json`. Também é possível usar `--language pt` ou `--language en` para uma execução. A busca aceita os nomes do item nos dois idiomas e o vínculo com o inventário usa os IDs do jogo. Textos de fontes que só oferecem dados em inglês são identificados na ficha.

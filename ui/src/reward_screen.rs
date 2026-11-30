@@ -89,6 +89,9 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
                     let _ = writeln!(file, "{}", line.trim_end());
                 }
             }
+            if let Some(frame) = crate::combos::loaded_in_log(&line) {
+                crate::combos::seen_in_log(frame);
+            }
             if line.contains(FISSURE) {
                 on_event(Event::Fissure);
             }

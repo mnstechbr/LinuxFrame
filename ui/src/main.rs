@@ -8,6 +8,7 @@ mod guides;
 mod farm;
 mod farm_view;
 mod feedback;
+mod combos;
 mod history;
 mod install;
 mod market;
@@ -204,6 +205,9 @@ struct LinuxFrame {
     farm: farm::Farm,
     farm_page: farm_view::FarmPage,
     assistant: overlay::Assistant,
+    combos: combos::Combos,
+    /// The Warframe of the active loadout, from the inventory.
+    warframe: Option<String>,
     /// Requests from the tray icon; `None` without a tray, and closing then quits.
     tray: Option<Arc<std::sync::atomic::AtomicU8>>,
     /// The player chose to quit from the tray: the close is not turned into hiding.
@@ -306,6 +310,7 @@ impl LinuxFrame {
         let backdrop = args.backdrop.as_deref().map(image::open).transpose()?.map(|image| image.to_rgb8());
         let prefs = history.as_ref().and_then(|history| history.preference("farm")).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
         let prices = history.as_ref().and_then(|history| history.prices().ok()).unwrap_or_default();
+        let combo_prefs = history.as_ref().and_then(|history| history.preference("combos")).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
         let pricing = pricing::Pricing::new(&cc.egui_ctx, database.clone().filter(|_| args.preview.is_none()), prices);
         let catalog = history.as_ref().and_then(|history| history.document(CATALOG_DOCUMENT)).map(|(body, ..)| body).filter(|body| catalog::valid_source(body));
         let catalog_updates = database.clone().filter(|_| args.preview.is_none()).map(|database| update_catalog(database, cc.egui_ctx.clone()));
@@ -322,7 +327,9 @@ impl LinuxFrame {
             farm: farm::Farm::new(&cc.egui_ctx, home_cache().join("drops"), true),
             farm_page: farm_view::FarmPage::with(prefs),
             tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false, frames: Vec::new(), summary_at: Instant::now(), error_logged: None,
-            assistant: overlay::Assistant::new(backdrop), farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
+            assistant: overlay::Assistant::new(backdrop),
+            combos: combos::Combos::new(combo_prefs),
+            warframe: None, farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
             mod_category: mod_filter::Category::All, mod_sort: mod_filter::Sort::Name, sort_descending: false,
             tab: args.profile, profile_item: None, market_options: profile::MarketOptions::default(), mod_rank: None,
             market: market::Market::new(&cc.egui_ctx),
@@ -399,6 +406,7 @@ impl LinuxFrame {
         self.stock.clone_from(account.stock());
         self.xp.clone_from(&account.xp);
         self.synced = account.synced;
+        self.warframe.clone_from(&account.warframe);
         match catalog::load(&account, self.language, self.catalog.as_deref().unwrap_or(catalog::BUILT_IN)) {
             Ok(items) => {
                 self.unsure = items.iter().filter(|item| item.status == Presence::Unknown)
@@ -752,6 +760,31 @@ impl LinuxFrame {
                 else { lang.text("ainda não; aguardando o EE.log", "not yet; waiting for EE.log") }.to_owned());
             line(ui, "EE.log:", log.as_ref().map_or_else(|| lang.text("não encontrado; abra o Warframe pelo Steam uma vez", "not found; start Warframe from Steam once").to_owned(), |path| path.display().to_string()));
         });
+        let before = self.combos.prefs;
+        let prefs = &mut self.combos.prefs;
+        section(ui, lang.text("Combos na tela", "On-screen combos"), &mut |ui| {
+            ui.label(RichText::new(lang.text("Um cartão pequeno com os combos do Warframe equipado (Dante e Lavos), que acompanha as teclas 1 a 4.",
+                "A small card with the equipped Warframe's combos (Dante and Lavos) that follows keys 1 to 4.")).size(11.).color(SOFT));
+            ui.add_space(6.);
+            ui.checkbox(&mut prefs.enabled, lang.text("Mostrar durante o jogo", "Show while playing"));
+            ui.add_enabled_ui(prefs.enabled, |ui| {
+                egui::ComboBox::from_label(lang.text("Tamanho", "Size")).selected_text(prefs.size.label(lang)).show_ui(ui, |ui| {
+                    for size in combos::Size::ALL {
+                        ui.selectable_value(&mut prefs.size, size, size.label(lang));
+                    }
+                });
+                egui::ComboBox::from_label(lang.text("Posição", "Position")).selected_text(prefs.place.label(lang)).show_ui(ui, |ui| {
+                    for place in combos::Place::ALL {
+                        ui.selectable_value(&mut prefs.place, place, place.label(lang));
+                    }
+                });
+            });
+        });
+        if self.combos.prefs != before {
+            if let (Some(history), Ok(json)) = (&self.history, serde_json::to_string(&self.combos.prefs)) {
+                let _ = history.set_preference("combos", &json);
+            }
+        }
     }
 
     /// Follows the running game and rewrites the snapshot at each of its syncs (end of a
@@ -1280,6 +1313,7 @@ impl LinuxFrame {
             return;
         }
         self.assistant.show(ctx, &data);
+        self.combos.show(ctx, self.warframe.as_deref(), lang);
         let wide = ctx.content_rect().width() >= 1200.;
         self.theme.wallpaper(ctx);
         egui::TopBottomPanel::top("banner")

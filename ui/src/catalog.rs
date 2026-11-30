@@ -261,6 +261,8 @@ pub struct Account {
     pub revision: String,
     /// Mastery affinity of every item ever ranked (`XPInfo`), by canonical id.
     pub xp: HashMap<String, u64>,
+    /// The Warframe of the active loadout (ItemType), when the game sent the loadouts.
+    pub warframe: Option<String>,
 }
 
 fn owned_section(group: &str, id: &str) -> Section {
@@ -286,7 +288,7 @@ impl Account {
         let snapshot: Export = serde_json::from_value(document)?;
         // An ObjectId starts with its creation time: 8 hex digits of Unix seconds.
         let synced = snapshot.sincronizacao.get(..8).and_then(|hex| i64::from_str_radix(hex, 16).ok());
-        let mut result = Self { currencies: snapshot.moedas, synced, revision: snapshot.sincronizacao.clone(), xp, ..Self::default() };
+        let mut result = Self { warframe: snapshot.warframe_atual.clone(), currencies: snapshot.moedas, synced, revision: snapshot.sincronizacao.clone(), xp, ..Self::default() };
         for (group, coverage) in snapshot.cobertura {
             if coverage.classificacao != Classification::Inventario {
                 continue;

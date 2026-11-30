@@ -41,6 +41,20 @@ fn accepts_wrapped_snapshot_and_exports_coverage() {
 }
 
 #[test]
+fn exports_the_warframe_of_the_active_loadout() {
+    let mut document = fixture("000000010000000000000001", 5);
+    let snapshot = Snapshot::parse(&serde_json::to_vec(&document).unwrap()).unwrap();
+    assert!(serde_json::to_value(snapshot.export("teste")).unwrap().get("warframe_atual").is_none());
+    document["Suits"].as_array_mut().unwrap().push(json!({"ItemType": "/Lotus/Powersuits/Pagemaster/Pagemaster", "ItemId": {"$oid": "000000000000000000000002"}}));
+    document["CurrentLoadOutIds"] = json!([{"$oid": "0000000000000000000000b2"}, {"$oid": "0000000000000000000000c1"}]);
+    document["LoadOutPresets"] = json!({"NORMAL": [
+        {"ItemId": {"$oid": "0000000000000000000000b1"}, "s": {"ItemId": {"$oid": "000000000000000000000001"}}},
+        {"ItemId": {"$oid": "0000000000000000000000b2"}, "s": {"ItemId": {"$oid": "000000000000000000000002"}}}]});
+    let snapshot = Snapshot::parse(&serde_json::to_vec(&document).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(snapshot.export("teste")).unwrap()["warframe_atual"], "/Lotus/Powersuits/Pagemaster/Pagemaster");
+}
+
+#[test]
 fn compares_increases_and_decreases_only_for_verified_categories() {
     let before = Snapshot::parse(&serde_json::to_vec(&fixture("000000010000000000000001", 5)).unwrap()).unwrap();
     let mut modified = fixture("000000020000000000000001", 2);
