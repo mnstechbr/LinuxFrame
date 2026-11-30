@@ -20,12 +20,6 @@ sudo dnf install ./linuxframe-*.rpm
 | Dependências | Tesseract (`tesseract-libs`, inglês; português recomendado) e `libsecret`, instaladas pelo pacote |
 | Assinatura | o RPM não é assinado; confira o SHA256 publicado junto |
 
-Para gravar o histórico mesmo com o app fechado, ative o serviço de usuário:
-
-```sh
-systemctl --user enable --now linuxframe-coletor
-```
-
 Fechar a janela deixa o LinuxFrame na bandeja, onde o assistente de recompensas continua acompanhando o jogo. Pelo ícone dá para abrir a janela de novo ou **Fechar de vez**.
 
 Outras formas de instalar, compilar e o que cada tela faz estão no [guia do app](ui/README.md).

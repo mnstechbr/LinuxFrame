@@ -30,11 +30,11 @@ pub fn now_ms() -> u128 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis())
 }
 
-/// Records one event: `data` fields join `t`, `kind` and the process (`app` or `coletor`).
+/// Records one event: `data` fields join `t`, `kind` and the process (`app`).
 pub fn event(kind: &str, data: Value) {
     let Some(dir) = folder() else { return };
     static FILE: Mutex<()> = Mutex::new(());
-    let mut line = json!({ "t": now_ms() as u64, "kind": kind, "proc": if std::env::args().any(|arg| arg == "--record") { "coletor" } else { "app" } });
+    let mut line = json!({ "t": now_ms() as u64, "kind": kind, "proc": "app" });
     if let (Some(line), Value::Object(fields)) = (line.as_object_mut(), data) {
         line.extend(fields);
     }

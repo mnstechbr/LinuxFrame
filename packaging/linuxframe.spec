@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.6
+Version:        0.1.7
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -35,8 +35,6 @@ install -Dm755 ui/target/release/linuxframe %{buildroot}%{_bindir}/linuxframe
 install -Dm644 ui/assets/linuxframe-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/linuxframe.png
 sed 's|^Exec=.*|Exec=linuxframe|' ui/local.LinuxFrame.desktop > local.LinuxFrame.desktop
 desktop-file-install --dir=%{buildroot}%{_datadir}/applications local.LinuxFrame.desktop
-sed 's|^ExecStart=.*|ExecStart=%{_bindir}/linuxframe --record|' systemd/linuxframe-coletor.service > linuxframe-coletor.service
-install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe-coletor.service
 
 %files
 %license LICENSE
@@ -45,9 +43,12 @@ install -Dm644 linuxframe-coletor.service %{buildroot}%{_userunitdir}/linuxframe
 %{_bindir}/linuxframe
 %{_datadir}/applications/local.LinuxFrame.desktop
 %{_datadir}/icons/hicolor/256x256/apps/linuxframe.png
-%{_userunitdir}/linuxframe-coletor.service
 
 %changelog
+* Mon Nov 30 2026 mnstechbr - 0.1.7-1
+- No background service: the linuxframe-coletor user unit and the --record mode are gone.
+  LinuxFrame follows the game only while it is open (window or tray).
+
 * Mon Nov 30 2026 mnstechbr - 0.1.6-1
 - On-screen combos: a small card with Dante's and Lavos' combos (keys and effect) over the
   focused game, following keys 1-4 as they are pressed; size and position in Settings.

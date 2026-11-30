@@ -52,8 +52,6 @@ enum Live {
     Off,
     Waiting,
     Connected,
-    /// The background recorder (`--record`) follows the game; the app only reads the file.
-    Background,
     Failed(String),
 }
 
@@ -101,9 +99,6 @@ struct Args {
     farm: bool,
     #[arg(long, hide = true)]
     market: bool,
-    /// Runs without a window: follows the game and records every sync in the history.
-    #[arg(long)]
-    record: bool,
     /// Local history database (default: ~/.local/share/linuxframe/linuxframe.sqlite).
     #[arg(long, hide = true)]
     database: Option<PathBuf>,
@@ -305,7 +300,6 @@ impl LinuxFrame {
         let language = args.language.unwrap_or_else(locale::load);
         language.install(&cc.egui_ctx);
         let database = args.database.clone().or_else(history::default_path);
-        let database_dir = database.as_deref().and_then(Path::parent).map(Path::to_path_buf);
         let history = database.as_deref().and_then(|path| history::History::open(path).ok());
         let backdrop = args.backdrop.as_deref().map(image::open).transpose()?.map(|image| image.to_rgb8());
         let prefs = history.as_ref().and_then(|history| history.preference("farm")).and_then(|json| serde_json::from_str(&json).ok()).unwrap_or_default();
@@ -345,7 +339,7 @@ impl LinuxFrame {
         };
         this.reload();
         if let (Some(file), None) = (this.file.clone(), &this.preview) {
-            this.start_collector(file, cc.egui_ctx.clone(), lock_path(database_dir.as_deref()));
+            this.start_collector(file, cc.egui_ctx.clone());
         }
         if this.items.is_empty() {
             return Err(io::Error::other(this.error.unwrap_or_else(|| "Catálogo vazio.".into())).into());
@@ -693,7 +687,6 @@ impl LinuxFrame {
         section(ui, lang.text("Sincronização", "Sync"), &mut |ui| {
             line(ui, lang.text("Coletor:", "Collector:"), match &live {
                 Live::Connected => lang.text("seguindo o jogo", "following the game").to_owned(),
-                Live::Background => lang.text("gravador em segundo plano (serviço linuxframe-coletor)", "background recorder (linuxframe-coletor service)").to_owned(),
                 Live::Waiting => lang.text("aguardando o Warframe abrir", "waiting for Warframe").to_owned(),
                 Live::Failed(error) => format!("{} {error}", lang.text("indisponível:", "unavailable:")),
                 Live::Off => lang.text("desligado", "off").to_owned(),
@@ -789,7 +782,7 @@ impl LinuxFrame {
 
     /// Follows the running game and rewrites the snapshot at each of its syncs (end of a
     /// mission, a relay, a purchase…); `tick_snapshot` then reloads the file.
-    fn start_collector(&self, file: PathBuf, ctx: Context, lock: PathBuf) {
+    fn start_collector(&self, file: PathBuf, ctx: Context) {
         let live = self.live.clone();
         let set = move |state: Live| {
             if let Ok(mut current) = live.lock() {
@@ -798,15 +791,6 @@ impl LinuxFrame {
             ctx.request_repaint();
         };
         let _ = thread::Builder::new().name("coletor".into()).spawn(move || {
-            // While the background recorder holds the lock, only read the file it writes.
-            let _lock = loop {
-                match collector_lock(&lock) {
-                    Ok(Some(held)) => break held,
-                    Ok(None) => set(Live::Background),
-                    Err(error) => return set(Live::Failed(error.to_string())),
-                }
-                thread::sleep(Duration::from_secs(5));
-            };
             let result = linuxframe_inventory::watch::watch(&file, false, &mut |message| {
                 set(if message.starts_with("Aguardando") { Live::Waiting } else { Live::Connected });
             });
@@ -953,9 +937,6 @@ impl LinuxFrame {
                     Live::Connected => (lang.text("Jogo conectado", "Game connected"), TEAL,
                         lang.text("O inventário atualiza sozinho a cada sincronização do jogo: fim de missão, relé, compra…",
                             "The inventory updates by itself at each game sync: end of a mission, a relay, a purchase…").to_owned()),
-                    Live::Background => (lang.text("Gravador em segundo plano", "Background recorder"), TEAL,
-                        lang.text("O serviço linuxframe-coletor segue o jogo e grava cada sincronização.",
-                            "The linuxframe-coletor service follows the game and records every sync.").to_owned()),
                     Live::Waiting => (lang.text("Aguardando o jogo", "Waiting for the game"), MUTED,
                         lang.text("Abra o Warframe: o inventário passa a atualizar sozinho.", "Open Warframe: the inventory will update by itself.").to_owned()),
                     Live::Failed(error) => (lang.text("Coletor indisponível", "Collector unavailable"), AMBER, error.clone()),
@@ -1767,11 +1748,7 @@ fn balances_of(account: &Account) -> std::collections::BTreeMap<String, u64> {
     balances
 }
 
-fn lock_path(database_dir: Option<&Path>) -> PathBuf {
-    database_dir.map_or_else(|| std::env::temp_dir().join("linuxframe-coletor.lock"), |dir| dir.join("coletor.lock"))
-}
-
-/// Only one process follows the game: the holder of this lock. `None` when another holds it.
+/// An exclusive lock on `path` (one app per session). `None` when another process holds it.
 fn collector_lock(path: &Path) -> io::Result<Option<std::fs::File>> {
     use std::os::fd::AsRawFd;
     if let Some(dir) = path.parent() {
@@ -1784,43 +1761,6 @@ fn collector_lock(path: &Path) -> io::Result<Option<std::fs::File>> {
     }
     let error = io::Error::last_os_error();
     if error.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(None) } else { Err(error) }
-}
-
-/// `--record`: no window. Follows the game, rewrites the snapshot at each sync and records it
-/// in the history, so every mission's loot is kept even with the app closed.
-fn record(args: &Args) -> Result<(), Box<dyn std::error::Error>> {
-    let file = args.inventory.clone().ok_or("informe --inventory com o arquivo do inventário")?;
-    let database = args.database.clone().or_else(history::default_path).ok_or("sem pasta de dados")?;
-    let mut history = history::History::open(&database)?;
-    let lock = lock_path(database.parent());
-    let _lock = loop {
-        if let Some(held) = collector_lock(&lock)? {
-            break held;
-        }
-        println!("Outro coletor está seguindo o jogo; aguardando.");
-        thread::sleep(Duration::from_secs(30));
-    };
-    let save = |history: &mut history::History| -> Result<(), Box<dyn std::error::Error>> {
-        let account = Account::load(&file)?;
-        let Some(time) = account.synced else { return Ok(()) };
-        if history.record(&account.revision, time, &balances_of(&account), account.stock(), &history::Coverage { group_of: &account.group_of, complete: &account.groups })? {
-            println!("Sincronização {} gravada.", account.revision);
-            diag::event("sincronizacao", serde_json::json!({ "revisao": account.revision, "itens": account.stock().len(), "grupos_completos": account.groups.len(), "rss_kb": diag::rss_kb() }));
-        }
-        Ok(())
-    };
-    if file.is_file() {
-        save(&mut history)?;
-    }
-    linuxframe_inventory::watch::watch(&file, false, &mut |message| {
-        println!("{message}");
-        if message.starts_with("Inventário") {
-            if let Err(error) = save(&mut history) {
-                eprintln!("Falha ao gravar o histórico: {error}");
-            }
-        }
-    })?;
-    Ok(())
 }
 
 fn read_rewards(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -1875,13 +1815,6 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(1);
             }
         }
-    }
-    if args.record {
-        if let Err(error) = record(&args) {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-        return Ok(());
     }
     // One window per session: opening the app again brings back the one waiting in the tray.
     let _single = if args.preview.is_none() && args.backdrop.is_none() {

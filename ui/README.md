@@ -13,7 +13,7 @@ rpmbuild -ba packaging/linuxframe.spec
 sudo dnf install ~/rpmbuild/RPMS/x86_64/linuxframe-$version-1.*.rpm
 ```
 
-O pacote instala `/usr/bin/linuxframe`, a entrada no menu, o ícone e o serviço de usuário `linuxframe-coletor` (desligado; ative com `systemctl --user enable --now linuxframe-coletor`). Ele traz o Tesseract (`tesseract-libs` e o inglês) e o `libsecret` como dependências, e recomenda o pacote de português do Tesseract. Os dados de cada pessoa continuam em `~/.local/share/linuxframe`.
+O pacote instala `/usr/bin/linuxframe`, a entrada no menu, e o ícone. Ele traz o Tesseract (`tesseract-libs` e o inglês) e o `libsecret` como dependências, e recomenda o pacote de português do Tesseract. Os dados de cada pessoa continuam em `~/.local/share/linuxframe`.
 
 ### Na pasta do usuário, sem root
 
@@ -46,17 +46,7 @@ Cada sincronização fica gravada em `$XDG_DATA_HOME/linuxframe/linuxframe.sqlit
 
 Moedas contam como itens farmados: créditos, platina e Endo entram nas mudanças com o nome do saldo, e ducados pelo item PrimeBucks. Todos os grupos de inventário do snapshot entram no estoque.
 
-### Gravador em segundo plano
-
-Para gravar cada missão mesmo com o app fechado, o modo `--record` roda sem janela: segue o jogo, reescreve o snapshot e grava a sincronização no histórico. O serviço de usuário em [`systemd/linuxframe-coletor.service`](../systemd/linuxframe-coletor.service) inicia com a sessão:
-
-```sh
-cp systemd/linuxframe-coletor.service ~/.config/systemd/user/   # usa ~/.local/bin/linuxframe
-systemctl --user enable --now linuxframe-coletor
-journalctl --user -u linuxframe-coletor -f
-```
-
-Uma trava (`coletor.lock`, ao lado do banco) garante que só um processo siga o jogo. Com o serviço ativo, o app só lê o arquivo e o rodapé mostra **Gravador em segundo plano**. O `--inventory` do serviço precisa ser o mesmo arquivo que o app abre.
+O app só segue o jogo enquanto está aberto (janela ou bandeja); fechado de vez, nada roda.
 
 A tela **Estatísticas** mostra as moedas ao longo das sincronizações, a coleção por categoria, as mudanças recentes e o valor estimado do estoque negociável. As cotações vêm do Warframe.market em segundo plano, uma consulta a cada 1,2 s, primeiro para os itens negociáveis da conta e depois para todos os mods (usadas também em **Ordenar por → Preço**). Cada cotação vale por 24 horas. O valor é a mediana das cinco ofertas de venda online mais baratas vezes a quantidade; mods contam como nível 0 e relíquias como intactas.
 
