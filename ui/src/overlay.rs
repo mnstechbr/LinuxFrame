@@ -66,7 +66,9 @@ fn read_cards(game: &reward_screen::Game, ocr: &mut reward_screen::Ocr, candidat
                 crate::diag::event("leitura", serde_json::json!({ "tela": screen, "ms": started.elapsed().as_millis() as u64, "desde_inicio": start.elapsed().as_millis() as u64,
                     "nomes": names, "centros": readings.iter().map(|reading| reading.center.round()).collect::<Vec<_>>(),
                     "janela": [capture.x, capture.y, capture.image.width(), capture.image.height()] }));
-                if !names.is_empty() {
+                // Only once a card is recognized: blank readings are not the reward screen (or not
+                // yet), and their made-up card spacing would size the strip at random.
+                if names.iter().any(|name| !name.is_empty()) {
                     // Stable over three reads and complete: done. Unrecognized cards keep being
                     // read until time runs out.
                     stable = if last.as_ref() == Some(&names) { stable + 1 } else { 0 };
@@ -307,7 +309,7 @@ impl Assistant {
                 // time after starting, so keep checking, not only once.
                 let mut first = true;
                 loop {
-                    match reward_screen::float_above(STRIP_TITLE) {
+                    let changed = match reward_screen::float_above(STRIP_TITLE) {
                         Ok(changed) => {
                             if changed && !first {
                                 crate::diag::event("assistente", serde_json::json!({ "msg": "faixa refeita fora da tela de recompensas" }));
@@ -316,11 +318,17 @@ impl Assistant {
                             if changed {
                                 ctx.request_repaint();
                             }
+                            changed
                         }
-                        Err(error) => eprintln!("faixa: {error}"),
-                    }
+                        Err(error) => {
+                            eprintln!("faixa: {error}");
+                            false
+                        }
+                    };
                     first = false;
-                    std::thread::sleep(Duration::from_secs(5));
+                    // Right after a change the window manager may still take it back (and list it
+                    // in the taskbar): look again soon.
+                    std::thread::sleep(if changed { Duration::from_millis(300) } else { Duration::from_secs(5) });
                 }
             });
         }
@@ -387,7 +395,9 @@ impl Assistant {
 /// when only one card was read.
 fn scale(found: &Found, height: f32) -> f32 {
     let spacing = found.readings.windows(2).map(|pair| pair[1].center - pair[0].center).fold(f32::MAX, f32::min);
-    let spacing = if spacing < f32::MAX && spacing > 0. { spacing } else { reward_screen::CARD * height };
+    let usual = reward_screen::CARD * height;
+    // A misread card can sit anywhere: keep the strip near the game's real card size.
+    let spacing = if spacing < f32::MAX && spacing > 0. { spacing.clamp(usual * 0.8, usual * 1.2) } else { usual };
     spacing / (rewards::CARD_WIDTH + rewards::GAP)
 }
 

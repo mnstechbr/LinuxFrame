@@ -19,6 +19,8 @@ const CLOSE: [&str; 2] = ["Relic timer closed", "MatchingService::EndSession"];
 /// so the reward lines can arrive seconds late, but this one comes minutes before the rewards.
 const FISSURE: &str = "\"voidTier\":\"VoidT";
 const LEFT: &str = "MatchingService::EndSession";
+/// The game closed (its last line).
+const SHUTDOWN: &str = "Main Shutdown Complete";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Event {
@@ -71,6 +73,7 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
             position = 0;
             pending.clear();
             current = Some(identity(&meta));
+            crate::combos::seen_in_log(None);
         }
         if length == position || file.seek(SeekFrom::Start(position)).is_err() {
             continue;
@@ -91,6 +94,9 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
             }
             if let Some(frame) = crate::combos::loaded_in_log(&line) {
                 crate::combos::seen_in_log(frame);
+            }
+            if line.contains(SHUTDOWN) {
+                crate::combos::seen_in_log(None);
             }
             if line.contains(FISSURE) {
                 on_event(Event::Fissure);
@@ -230,7 +236,9 @@ const TITLE: [f32; 4] = [0.10, 0.02, 0.50, 0.11];
 /// The title read, in English or Portuguese, with the game's wide letter spacing removed.
 fn is_reward_title(text: &str) -> bool {
     let joined: String = letters(text).chars().filter(|char| !char.is_whitespace()).collect();
-    ["fissure", "rewards", "recompensa", "fenda"].iter().any(|word| joined.contains(word))
+    // Not "fissure" alone: the matchmaking banner ("Starting Titan (Saturn) - Meso Fissure") sits
+    // in the same corner as a fissure mission starts.
+    ["voidfissure", "rewards", "recompensa", "fendadovazio"].iter().any(|word| joined.contains(word))
 }
 
 /// Turns the window titled `title` into an unmanaged (override-redirect) window: KWin keeps a
@@ -667,6 +675,8 @@ mod tests {
         assert!(is_reward_title("V O I D  F I S S U R E / R E W A R D S"));
         assert!(is_reward_title("RECOMPENSAS DA FENDA"));
         assert!(!is_reward_title("NAVIGATION"));
+        assert!(!is_reward_title("Starting Titan (Saturn) - Meso Fissure"));
+        assert!(!is_reward_title("Iniciando Mot (Vazio) - Fenda Axi"));
     }
 
     #[test]

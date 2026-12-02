@@ -202,7 +202,6 @@ struct LinuxFrame {
     assistant: overlay::Assistant,
     combos: combos::Combos,
     /// The Warframe of the active loadout, from the inventory.
-    warframe: Option<String>,
     /// Requests from the tray icon; `None` without a tray, and closing then quits.
     tray: Option<Arc<std::sync::atomic::AtomicU8>>,
     /// The player chose to quit from the tray: the close is not turned into hiding.
@@ -323,7 +322,7 @@ impl LinuxFrame {
             tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false, frames: Vec::new(), summary_at: Instant::now(), error_logged: None,
             assistant: overlay::Assistant::new(backdrop),
             combos: combos::Combos::new(combo_prefs),
-            warframe: None, farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
+            farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
             mod_category: mod_filter::Category::All, mod_sort: mod_filter::Sort::Name, sort_descending: false,
             tab: args.profile, profile_item: None, market_options: profile::MarketOptions::default(), mod_rank: None,
             market: market::Market::new(&cc.egui_ctx),
@@ -400,7 +399,6 @@ impl LinuxFrame {
         self.stock.clone_from(account.stock());
         self.xp.clone_from(&account.xp);
         self.synced = account.synced;
-        self.warframe.clone_from(&account.warframe);
         match catalog::load(&account, self.language, self.catalog.as_deref().unwrap_or(catalog::BUILT_IN)) {
             Ok(items) => {
                 self.unsure = items.iter().filter(|item| item.status == Presence::Unknown)
@@ -1224,6 +1222,7 @@ impl LinuxFrame {
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            crate::diag::event("janela", serde_json::json!({ "msg": "fechada para a bandeja" }));
         }
     }
 }
@@ -1294,7 +1293,7 @@ impl LinuxFrame {
             return;
         }
         self.assistant.show(ctx, &data);
-        self.combos.show(ctx, self.warframe.as_deref(), lang);
+        self.combos.show(ctx, lang);
         let wide = ctx.content_rect().width() >= 1200.;
         self.theme.wallpaper(ctx);
         egui::TopBottomPanel::top("banner")

@@ -57,17 +57,28 @@ fn frame_of(path: &str) -> Option<&'static Frame> {
     FRAMES.iter().find(|frame| frame.folder == folder)
 }
 
-/// EE.log: one of these Warframes started loading (its passive), so it just entered the game.
-pub fn loaded_in_log(line: &str) -> Option<&'static Frame> {
-    let path = line.split("Spot-loading ").nth(1)?.split_whitespace().next()?;
+/// EE.log: a Warframe started loading (its passive), so it just entered the game. `Some(None)`
+/// is one without combos. Passives loaded for a skin's animations (root-type under
+/// /Lotus/Upgrades/) are not the Warframe itself.
+pub fn loaded_in_log(line: &str) -> Option<Option<&'static Frame>> {
+    let rest = line.split("Spot-loading ").nth(1)?;
+    let path = rest.split_whitespace().next()?;
     let path = path.strip_suffix(".lua").unwrap_or(path);
-    path.ends_with("Passive").then(|| frame_of(path)).flatten()
+    if !path.starts_with("/Lotus/Powersuits/") || !path.ends_with("Passive") {
+        return None;
+    }
+    if rest.split("root-type: ").nth(1).is_some_and(|root| !root.starts_with("/Lotus/Powersuits/")) {
+        return None;
+    }
+    Some(frame_of(path))
 }
 
-static SEEN_IN_LOG: Mutex<Option<(&'static Frame, Instant)>> = Mutex::new(None);
+/// The Warframe EE.log last loaded in this run of the game (`None` before one loads or after the
+/// game closes), so the card never shows in the launcher, the login screen or another Warframe.
+static SEEN_IN_LOG: Mutex<Option<&'static Frame>> = Mutex::new(None);
 
-pub fn seen_in_log(frame: &'static Frame) {
-    *lock(&SEEN_IN_LOG) = Some((frame, Instant::now()));
+pub fn seen_in_log(frame: Option<&'static Frame>) {
+    *lock(&SEEN_IN_LOG) = frame;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -206,32 +217,16 @@ pub struct Combos {
     keys: Arc<Mutex<Keys>>,
     focus: Arc<Mutex<Focus>>,
     started: bool,
-    /// The inventory's Warframe and when it changed, to weigh it against EE.log.
-    inventory: Option<(String, Instant)>,
     test: Option<&'static Frame>,
+    /// Card on screen last frame, for the diagnostics log.
+    logged: Option<&'static str>,
 }
 
 impl Combos {
     pub fn new(prefs: Prefs) -> Self {
         // Test hook: LINUXFRAME_COMBOS=Pagemaster shows that card over the whole screen.
         let test = std::env::var("LINUXFRAME_COMBOS").ok().and_then(|folder| FRAMES.iter().find(|frame| frame.folder == folder));
-        Self { prefs, keys: Arc::default(), focus: Arc::default(), started: false, inventory: None, test }
-    }
-
-    /// The Warframe now: the newest of the inventory's loadout and EE.log's last load.
-    fn current(&mut self, inventory: Option<&str>) -> Option<&'static Frame> {
-        if self.test.is_some() {
-            return self.test;
-        }
-        if self.inventory.as_ref().map(|(path, _)| path.as_str()) != inventory {
-            self.inventory = inventory.map(|path| (path.to_owned(), Instant::now()));
-        }
-        let from_inventory = self.inventory.as_ref().map(|(path, at)| (frame_of(path), *at));
-        match (from_inventory, *lock(&SEEN_IN_LOG)) {
-            (Some((_, inventory_at)), Some((frame, log_at))) if log_at > inventory_at => Some(frame),
-            (Some((frame, _)), _) => frame,
-            (None, seen) => seen.map(|(frame, _)| frame),
-        }
+        Self { prefs, keys: Arc::default(), focus: Arc::default(), started: false, test, logged: None }
     }
 
     fn start(&mut self, ctx: &Context) {
@@ -251,18 +246,20 @@ impl Combos {
         let repaint = ctx.clone();
         let _ = std::thread::Builder::new().name("combos-acima".into()).spawn(move || loop {
             // Unmanaged, like the reward strip: above the focused game and out of the taskbar.
-            if let Ok(true) = crate::reward_screen::float_above(TITLE) {
+            let changed = matches!(crate::reward_screen::float_above(TITLE), Ok(true));
+            if changed {
                 repaint.request_repaint();
             }
-            std::thread::sleep(Duration::from_secs(5));
+            // Right after a change the window manager may still take it back: look again soon.
+            std::thread::sleep(if changed { Duration::from_millis(300) } else { Duration::from_secs(5) });
         });
     }
 
-    pub fn show(&mut self, ctx: &Context, inventory: Option<&str>, lang: Language) {
+    pub fn show(&mut self, ctx: &Context, lang: Language) {
         if !self.prefs.enabled {
             return;
         }
-        let frame = self.current(inventory);
+        let frame = self.test.or(*lock(&SEEN_IN_LOG));
         // Nothing to do until a Warframe with combos shows up.
         if frame.is_none() && !self.started {
             return;
@@ -285,6 +282,11 @@ impl Combos {
             let corner = self.prefs.place.corner(width as f32 / native, height as f32 / native, size, 20. * k);
             (frame, pos2(x as f32 / native, y as f32 / native) + corner.to_vec2(), size, k)
         });
+        let on_screen = shown.map(|(frame, ..)| frame.folder);
+        if on_screen != self.logged {
+            crate::diag::event("combos", serde_json::json!({ "card": on_screen }));
+            self.logged = on_screen;
+        }
         let (position, size) = shown.map_or((pos2(-10_000., -10_000.), vec2(16., 16.)), |(_, position, size, _)| (position, size));
         let builder = ViewportBuilder::default().with_title(TITLE).with_app_id("local.LinuxFrame")
             .with_decorations(false).with_transparent(true).with_always_on_top().with_mouse_passthrough(true)
@@ -444,10 +446,13 @@ mod tests {
         assert_eq!(frame_of("/Lotus/Powersuits/Alchemist/LavosPrime").map(|frame| frame.name), Some("LAVOS"));
         assert!(frame_of("/Lotus/Powersuits/Rhino/Rhino").is_none());
         let line = "25.711 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/PagemasterPassive";
-        assert_eq!(loaded_in_log(line).map(|frame| frame.name), Some("DANTE"));
+        assert_eq!(loaded_in_log(line).flatten().map(|frame| frame.name), Some("DANTE"));
         // As the game writes it now (EE.log of 2026-11-30).
         let line = "12.216 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/PagemasterPassive.lua (root-type: /Lotus/Powersuits/Pagemaster/PagemasterBaseSuit)";
-        assert_eq!(loaded_in_log(line).map(|frame| frame.name), Some("DANTE"));
+        assert_eq!(loaded_in_log(line).flatten().map(|frame| frame.name), Some("DANTE"));
         assert!(loaded_in_log("1.0 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/Abilities").is_none());
+        // Another Warframe replaces the card; a skin's borrowed passive does not.
+        assert_eq!(loaded_in_log("78.236 Sys [Info]: Spot-loading /Lotus/Powersuits/Rhino/RhinoPassive.lua during batch loading!").map(|frame| frame.is_none()), Some(true));
+        assert!(loaded_in_log("22.906 Sys [Info]: Spot-loading /Lotus/Powersuits/ConcreteFrame/ConcretePassive.lua (root-type: /Lotus/Upgrades/Skins/Pagemaster/PagemasterNobleAnims)").is_none());
     }
 }
