@@ -1,70 +1,70 @@
 # LinuxFrame no CyberGen
 
-Estudo de 2026-12-04: como colocar o LinuxFrame no site do CyberGen (cybergen.mnstech.com.br).
+Estudo de 2026-12-04, refeito no mesmo dia. Para este estudo abri o site no ar (cybergen.mnstech.com.br) página por página e li o código em `~/Projetos/CyberGen`.
 
-## Como o CyberGen é hoje
+## O que o CyberGen é hoje
 
-- O CyberGen ainda gira em torno de um jogo só, o ROB RUN. A página inicial diz "Um jogo, bem feito", e o botão "sugerir um jogo" só mostra um aviso.
-- Ele tem três partes. O site (React e Vite) tem wiki, mapa e guildas. A API (Fastify com Postgres) roda numa VPS com Docker e Caddy. O app de desktop (Tauri) lê a tela do jogo.
-- Não existe catálogo de extensões no código. Não há tabela de "produto" ou "extensão", nem página de detalhe por extensão.
-- O único item com versão e download é o próprio app do CyberGen:
-  - `src/data/app.ts` lista os arquivos, e o manifesto fica em `/downloads/manifesto.json`.
-  - A página de download é `/baixar`.
-  - O app se atualiza sozinho pelo updater do Tauri.
-- Login é pelo Discord. Pagamento existe só como tela, escondida enquanto `BETA = true`.
+O site já foi pensado para vários jogos. Hoje só um está aberto, o ROB RUN. O que existe hoje:
 
-Para virar "hub de extensões para jogos", o CyberGen precisa de um catálogo, e esse catálogo ainda não existe.
+| Parte | No ar | Por jogo? |
+|---|---|---|
+| **Wiki** (`/wiki`) | Escolha do jogo: cartão do ROB RUN, "Próximo jogo" e "Sugira um jogo". A wiki do ROB RUN tem 458 itens com preço, raridade e filtros, além das abas Remessas, Coleções, Produção, Cargas, Golpes, Regras e Guias. | Sim |
+| **Mapa** (`/mapa`) | Mesma escolha de jogo. O ROB RUN tem bairros e prédios, com o que aparece em cada um. | Sim |
+| **Meu painel** (`/painel`) | "Seu inventário", lido pelo app de captura, mais partidas, guilda e lucro (este com números de exemplo). | Hoje só ROB RUN |
+| **Guilda** | Membros, reserva de farm, pings no mapa e alerta de raid no Discord. | Feita para o jeito do ROB RUN |
+| **Baixar** (`/baixar`) | Um app só, o leitor do ROB RUN (Tauri 0.3.0 para Windows, AppImage, RPM e DEB). | Não, é um app só |
+| **Início** | Seção "Jogos atendidos" com ROB RUN e "Próximo jogo". | Sim |
 
-## Como o LinuxFrame é
+No código, a lista de jogos fica em `src/data/games/index.ts` (`GAMES`), e o próprio arquivo explica como colocar um jogo novo:
 
-- App nativo em Rust (egui), só para Linux. Sai como RPM nas releases do GitHub (mnstechbr/LinuxFrame).
-- Roda tudo na máquina do jogador. Não tem servidor nem conta própria, e nada fica rodando com o app fechado.
-- A única conta externa que ele usa é a do warframe.market, que é opcional.
+1. Criar uma pasta `src/data/games/<slug>/` com os dados.
+2. Adicionar uma entrada em `GAMES` (nome, arte, linha da wiki, linha do mapa, `load`).
+3. Criar as telas em `src/pages/wiki/<slug>/` (e `src/pages/mapa/<slug>/`, se tiver mapa).
 
-O LinuxFrame e o app do CyberGen não devem virar um app só. São tecnologias diferentes e jogos diferentes. O encaixe certo é o site.
+Então o "hub" já tem um formato: **cada jogo ganha wiki, mapa, painel e um app que lê o jogo**. Não é uma loja de extensões soltas.
 
-## Três jeitos de encaixar
+## Onde o LinuxFrame entra
 
-### A. Vitrine (pequeno, dá para fazer já)
+O Warframe pode ser o "Próximo jogo". O LinuxFrame já tem quase tudo o que o CyberGen pede de um jogo:
 
-O site ganha uma seção "Jogos" e uma página `/warframe`, que funciona como a página do LinuxFrame. Ela teria:
+| O CyberGen pede | O LinuxFrame já tem |
+|---|---|
+| Wiki com itens, preço e onde conseguir | Catálogo completo com nomes em português e imagens (WFCD), preços do warframe.market, tabelas de drop, relíquias e o que cada uma dá |
+| Mapa | Rotas de farm e chance por missão (`routes.rs`, `farm.rs`). O equivalente no Warframe é o mapa estelar |
+| App que lê o jogo | O próprio LinuxFrame, que lê o inventário, as recompensas, o EE.log e as trocas |
+| Painel do jogador | O app já mostra inventário, histórico e mercado, mas só no computador |
+| Baixar | RPM nas releases do GitHub |
 
-- Nome, para que serve e o que faz: inventário, farm, mercado, ajuda na tela de recompensas e combos.
-- 4 a 6 capturas reais do app. O próprio app gera essas capturas com `--preview`.
-- Um botão de download que aponta para a release mais recente no GitHub, com o comando `dnf` para instalar.
-- O aviso de que é uma ferramenta de fã, sem ligação com a Digital Extremes.
+## Proposta em etapas
 
-O site do CyberGen não precisa de servidor novo nem de mudança no banco. A página inicial troca o texto "Um jogo" por algo como "Ferramentas para os seus jogos" e mostra dois cartões: ROB RUN e Warframe.
+### Etapa 1: Warframe na wiki e no download (sem mexer em conta)
 
-### B. Catálogo de verdade (médio)
+- Entrada `warframe` em `GAMES`, com arte própria. Não usar arte oficial sem permissão.
+- `src/data/games/warframe/`: o LinuxFrame exporta um JSON com itens, relíquias e drops, que vai para o site na hora de publicar. Os preços podem vir do warframe.market no navegador ou de um JSON gerado junto.
+- Telas da wiki, `/wiki/warframe` com as abas:
+  - **Itens**: preço em platina e onde dropa.
+  - **Relíquias**: o que dá e quanto vale abrir.
+  - **Farm**: as melhores missões para cada item.
+- Download: a página `/baixar` passa a ter uma escolha por jogo. A do Warframe leva ao LinuxFrame, avisando que é **só para Linux**.
 
-É a vitrine feita do jeito que aguenta crescer:
+O app do LinuxFrame não muda nada.
 
-- Um arquivo de dados, `src/data/extensoes.ts`, com uma entrada por extensão. Os campos são `slug`, `jogo`, `nome`, `resumo`, `plataformas`, `capturas`, `fonte da versão` e `downloads`.
-- A página inicial e a `/baixar/:extensao` são montadas a partir desse arquivo. O ROB RUN passa a ser só a primeira entrada.
-- O site lê a versão e os arquivos do LinuxFrame direto da API pública de releases do GitHub. Também daria para usar um `manifesto.json` gerado no fluxo de release do LinuxFrame, no mesmo formato do app do CyberGen.
-- Com isso, cada nova extensão é uma entrada no arquivo, sem página nova.
+### Etapa 2: mapa do Warframe
 
-Por enquanto basta um arquivo. Só vale passar para o banco quando houver muitas extensões ou alguém de fora publicando.
+`/mapa/warframe` com o mapa estelar: planetas e missões, o que cada missão dá e a chance. Os dados já estão no LinuxFrame. O trabalho é a tela.
 
-### C. Integração de conta (grande, depois)
+### Etapa 3: painel e guilda (depende de decisão)
 
-- Entrar no CyberGen pelo Discord e ver no site o inventário e o progresso do Warframe, como as guildas do ROB RUN.
-- Isso vai contra a regra do LinuxFrame de ficar tudo local. O app teria de enviar o inventário para a API. Isso exige escolha do jogador, servidor, LGPD e custo de VPS.
-- Só faz sentido se houver uma função que precise de servidor, como um grupo de farm ou alerta para o clã.
-
-## Recomendação
-
-1. Fazer o **B começando pequeno**: o arquivo `extensoes.ts` com duas entradas (ROB RUN e Warframe) e a página `/warframe`. O custo fica perto do A, e o site já nasce pronto para mais extensões.
-2. No LinuxFrame, o fluxo de release continua igual. O site lê a última release do GitHub, sem passo novo.
-3. Deixar o C para quando houver uma função que precise dele.
+- O LinuxFrame se conectaria à conta do CyberGen do mesmo jeito que o leitor do ROB RUN: entrar pelo Discord e autorizar o app.
+- Ele mandaria o inventário para "Seu inventário". Para o clã, faria grupos de relíquia e um aviso de fenda.
+- Isso quebra a regra de hoje do LinuxFrame, em que tudo fica no computador. Teria de ser opcional, e o servidor passaria a guardar dados do Warframe.
 
 ## Cuidados
 
-- **Marca:** usar "LinuxFrame para Warframe" e a arte do próprio app. Não usar o logo do Warframe. Mostrar o aviso de ferramenta não oficial.
-- **Plataforma:** o LinuxFrame só funciona em Linux, e a página precisa deixar isso claro logo no topo. O app do CyberGen também tem versão para Windows.
-- **Pagamento:** o LinuxFrame é gratuito. Se o plano pago do CyberGen um dia cobrir o LinuxFrame, isso é uma decisão de produto à parte.
+- **Aviso de direitos:** o rodapé atual diz que a arte do ROB RUN aparece "com permissão" da Kefir. Para o Warframe não temos essa permissão. O texto precisa ser outro: ferramenta de fã, sem ligação com a Digital Extremes, seguindo a política de conteúdo de fã deles. Também é preciso citar o WFCD e o warframe.market como fontes.
+- **O CyberGen é para guildas:** o Warframe entra bem pela wiki e pelo farm. A parte de guilda do ROB RUN (reserva de banco, alerta de raid) não serve para o Warframe.
+- **O app só existe para Linux:** quem joga Warframe no Windows vai poder usar a wiki e o mapa, mas não o app. Deixar isso claro no cartão do jogo.
 
-## Decisão que falta
+## Recomendação
 
-O CyberGen vai deixar de ser "um jogo" e virar hub de vários jogos? A recomendação acima só faz sentido se a resposta for sim. Isso muda o texto da página inicial, que hoje promete foco em um jogo só.
+Começar pela **etapa 1**. Ela usa o caminho que o CyberGen já previu para jogo novo, aproveita os dados prontos do LinuxFrame e não cria servidor nem conta nova. A etapa 3 só vale a pena se o Warframe atrair gente no site.
