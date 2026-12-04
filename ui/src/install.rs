@@ -9,6 +9,13 @@ use std::{
 
 const DESKTOP_ID: &str = "local.LinuxFrame.desktop";
 
+/// On Windows the setup program does all of this.
+#[cfg(windows)]
+pub fn install(_inventory: Option<&Path>, _art_dir: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+    Err("no Windows, instale pelo LinuxFrame-Setup.exe".into())
+}
+
+#[cfg(unix)]
 pub fn install(inventory: Option<&Path>, art_dir: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
     let home = PathBuf::from(std::env::var_os("HOME").ok_or("HOME não definido")?);
     let data = std::env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from);

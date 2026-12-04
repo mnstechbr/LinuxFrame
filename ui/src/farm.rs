@@ -380,10 +380,7 @@ pub fn cached(cache: &Path) -> Option<Tables> {
 fn load_tables(agent: &ureq::Agent, cache: &Path, tables: &Mutex<Option<Arc<Tables>>>) -> Result<(), String> {
     let result = load_tables_once(agent, cache, tables);
     // Parsing the 7 MB JSON leaves tens of MB of freed heap behind; give it back to the system.
-    // SAFETY: malloc_trim only releases free memory.
-    unsafe {
-        libc::malloc_trim(0);
-    }
+    crate::platform::trim_heap();
     result
 }
 

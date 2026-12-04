@@ -18,6 +18,9 @@ pub fn issue_url(description: &str, environment: &str) -> String {
 
 /// App version, system and session, plus the error the app is showing, if any.
 pub fn environment(page: &str, error: Option<&str>) -> String {
+    #[cfg(windows)]
+    let system = crate::win::os_version();
+    #[cfg(unix)]
     let system = std::fs::read_to_string("/etc/os-release").ok()
         .and_then(|text| text.lines().find_map(|line| line.strip_prefix("PRETTY_NAME=").map(|name| name.trim_matches('"').to_owned())))
         .unwrap_or_else(|| "Linux".into());

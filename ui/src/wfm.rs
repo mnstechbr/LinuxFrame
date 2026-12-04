@@ -7,10 +7,10 @@
 use crate::locale::Language;
 use serde::Deserialize;
 use serde_json::{json, Value};
+#[cfg(unix)]
+use std::{io::Write, process::{Command, Stdio}};
 use std::{
     collections::HashMap,
-    io::Write,
-    process::{Command, Stdio},
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -19,6 +19,7 @@ const API: &str = "https://api.warframe.market";
 const AGENT: &str = "LinuxFrame/0.1 (desktop inventory; +https://github.com/mnstechbr/LinuxFrame)";
 const SPACING: Duration = Duration::from_millis(400);
 /// Keyring attributes of the stored token.
+#[cfg(unix)]
 const SECRET: [&str; 4] = ["application", "linuxframe", "service", "warframe.market"];
 
 /// An item of the market catalog.
@@ -387,16 +388,27 @@ fn load_catalog(client: &mut Client) -> Result<HashMap<String, CatalogItem>, Str
     Ok(items.into_iter().map(|item| (item.id.clone(), item)).collect())
 }
 
+#[cfg(windows)]
+fn which_secret_tool() -> bool {
+    true
+}
+
+#[cfg(windows)]
+use crate::win::{clear_secret as clear_token, load_secret as load_token, store_secret as store_token};
+
+#[cfg(unix)]
 fn which_secret_tool() -> bool {
     Command::new("secret-tool").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok()
 }
 
+#[cfg(unix)]
 fn load_token() -> Option<String> {
     let output = Command::new("secret-tool").arg("lookup").args(SECRET).stderr(Stdio::null()).output().ok()?;
     let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
     (output.status.success() && !token.is_empty()).then_some(token)
 }
 
+#[cfg(unix)]
 fn store_token(token: &str) -> bool {
     let child = Command::new("secret-tool").args(["store", "--label", "LinuxFrame: warframe.market"]).args(SECRET)
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
@@ -405,6 +417,7 @@ fn store_token(token: &str) -> bool {
     child.wait().is_ok_and(|status| status.success()) && written
 }
 
+#[cfg(unix)]
 fn clear_token() {
     let _ = Command::new("secret-tool").arg("clear").args(SECRET).stderr(Stdio::null()).status();
 }

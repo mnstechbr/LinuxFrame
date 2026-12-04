@@ -1,3 +1,5 @@
+// A window app on Windows: no console behind it.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 mod art;
 mod card_layout;
 mod catalog;
@@ -21,6 +23,9 @@ mod profile_data;
 // shortcut: only the study tool and the tests use it until the Routes page exists.
 #[allow(dead_code)]
 mod overlay;
+mod platform;
+#[cfg(windows)]
+mod win;
 mod reward_screen;
 mod rewards;
 mod routes;
@@ -41,7 +46,7 @@ use eframe::egui::{
 };
 use std::{
     io,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant, SystemTime},
@@ -284,13 +289,7 @@ fn update_catalog(database: PathBuf, ctx: Context) -> std::sync::mpsc::Receiver<
 }
 
 fn home_cache() -> PathBuf {
-    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-        PathBuf::from(cache).join("linuxframe")
-    } else if let Some(home) = std::env::var_os("HOME") {
-        PathBuf::from(home).join(".cache/linuxframe")
-    } else {
-        std::env::temp_dir().join("linuxframe")
-    }
+    platform::cache_dir()
 }
 
 impl LinuxFrame {
@@ -433,10 +432,7 @@ impl LinuxFrame {
         self.refresh_prices();
         self.rebuild(false);
         // Reading the snapshot and the catalog leaves freed heap behind; hand it back.
-        // SAFETY: malloc_trim only releases free memory.
-        unsafe {
-            libc::malloc_trim(0);
-        }
+        platform::trim_heap();
     }
 
     /// Queues prices for the account's tradeable items first, then for every mod (for the
@@ -750,15 +746,20 @@ impl LinuxFrame {
         // Loading Tesseract takes a moment: check once.
         static OCR: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let ocr = *OCR.get_or_init(|| reward_screen::Ocr::new().is_ok());
-        let portuguese = ["/usr/share/tesseract/tessdata/por.traineddata", "/usr/share/tessdata/por.traineddata"].iter().any(|path| Path::new(path).exists());
+        let portuguese = reward_screen::portuguese();
         let log = reward_screen::ee_log();
         section(ui, lang.text("Assistente de recompensas", "Reward assistant"), &mut |ui| {
-            line(ui, "Tesseract:", if ocr { lang.text("instalado", "installed") } else { lang.text("não encontrado (sudo dnf install tesseract)", "not found (sudo dnf install tesseract)") }.to_owned());
-            line(ui, lang.text("Nomes em português:", "Portuguese names:"), if portuguese { lang.text("sim", "yes") } else { lang.text("não (sudo dnf install tesseract-langpack-por)", "no (sudo dnf install tesseract-langpack-por)") }.to_owned());
+            let (no_ocr, no_portuguese) = if cfg!(windows) {
+                (lang.text("não encontrado (instale o LinuxFrame de novo)", "not found (reinstall LinuxFrame)"), lang.text("não (instale o LinuxFrame de novo)", "no (reinstall LinuxFrame)"))
+            } else {
+                (lang.text("não encontrado (sudo dnf install tesseract)", "not found (sudo dnf install tesseract)"), lang.text("não (sudo dnf install tesseract-langpack-por)", "no (sudo dnf install tesseract-langpack-por)"))
+            };
+            line(ui, "Tesseract:", if ocr { lang.text("instalado", "installed") } else { no_ocr }.to_owned());
+            line(ui, lang.text("Nomes em português:", "Portuguese names:"), if portuguese { lang.text("sim", "yes") } else { no_portuguese }.to_owned());
             let watching = overlay::WATCHING.load(std::sync::atomic::Ordering::Relaxed);
             line(ui, lang.text("Monitorando:", "Watching:"), if watching { lang.text("sim, a faixa abre na escolha de recompensas", "yes, the strip opens at the reward choice") }
                 else { lang.text("ainda não; aguardando o EE.log", "not yet; waiting for EE.log") }.to_owned());
-            line(ui, "EE.log:", log.as_ref().map_or_else(|| lang.text("não encontrado; abra o Warframe pelo Steam uma vez", "not found; start Warframe from Steam once").to_owned(), |path| path.display().to_string()));
+            line(ui, "EE.log:", log.as_ref().map_or_else(|| lang.text("não encontrado; abra o Warframe uma vez", "not found; start Warframe once").to_owned(), |path| path.display().to_string()));
         });
         let before = self.combos.prefs;
         let prefs = &mut self.combos.prefs;
@@ -1694,14 +1695,7 @@ fn card_text(p: &egui::Painter, card: Rect, text: art::CardText, clean: Option<(
     }
 }
 
-/// Local (day, month, hour, minute) of a Unix time.
-fn local_time(seconds: i64) -> Option<(i32, i32, i32, i32)> {
-    let time = libc::time_t::try_from(seconds).ok()?;
-    // SAFETY: localtime_r only writes the `tm` it is given; a zeroed `tm` is a valid value.
-    let mut parts: libc::tm = unsafe { std::mem::zeroed() };
-    let converted = unsafe { libc::localtime_r(&time, &mut parts) };
-    (!converted.is_null()).then_some((parts.tm_mday, parts.tm_mon + 1, parts.tm_hour, parts.tm_min))
-}
+use platform::local_time;
 
 /// "hoje às 14:05", or with the date when it was not today.
 fn moment_text(seconds: i64, lang: Language) -> Option<String> {
@@ -1740,11 +1734,8 @@ fn compact_u64(value: u64, lang: Language) -> String {
 }
 
 fn inventory_default() -> Option<PathBuf> {
-    let root = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share"))
-    })?;
     // The collector creates it at the first sync after install.
-    Some(root.join("linuxframe/inventory.json"))
+    Some(platform::data_dir()?.join("inventory.json"))
 }
 
 /// Account balances by snapshot field, plus ducats, which the game keeps as an item.
@@ -1754,21 +1745,6 @@ fn balances_of(account: &Account) -> std::collections::BTreeMap<String, u64> {
         balances.insert("PrimeBucks".to_owned(), ducats);
     }
     balances
-}
-
-/// An exclusive lock on `path` (one app per session). `None` when another process holds it.
-fn collector_lock(path: &Path) -> io::Result<Option<std::fs::File>> {
-    use std::os::fd::AsRawFd;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
-    // SAFETY: flock on a descriptor this function owns; released when the file is dropped.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        return Ok(Some(file));
-    }
-    let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::EWOULDBLOCK) { Ok(None) } else { Err(error) }
 }
 
 fn read_rewards(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -1798,10 +1774,7 @@ fn read_rewards(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>
 fn main() -> eframe::Result<()> {
     // glibc gives each thread its own malloc arena; with a dozen worker threads that alone
     // held ~90 MB of idle memory. Two arenas keep the app lean at no measurable cost.
-    // SAFETY: mallopt only tunes the allocator and runs before any other thread starts.
-    unsafe {
-        libc::mallopt(libc::M_ARENA_MAX, 2);
-    }
+    platform::limit_arenas();
     let mut args = Args::parse();
     diag::catch_panics();
     diag::event("inicio", serde_json::json!({ "versao": env!("CARGO_PKG_VERSION"), "args": std::env::args().skip(1).collect::<Vec<_>>() }));
@@ -1826,8 +1799,8 @@ fn main() -> eframe::Result<()> {
     }
     // One window per session: opening the app again brings back the one waiting in the tray.
     let _single = if args.preview.is_none() && args.backdrop.is_none() {
-        let path = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from).join("linuxframe-app.lock");
-        match collector_lock(&path) {
+        let path = platform::lock_path();
+        match platform::lock(&path) {
             Ok(Some(mut held)) => {
                 use std::io::Write;
                 let _ = held.set_len(0).and_then(|()| write!(held, "{}", std::process::id()));
@@ -1835,9 +1808,7 @@ fn main() -> eframe::Result<()> {
             }
             Ok(None) => {
                 if let Some(pid) = std::fs::read_to_string(&path).ok().and_then(|text| text.trim().parse::<u32>().ok()) {
-                    let shown = std::process::Command::new("busctl").args(["--user", "call", &format!("org.kde.StatusNotifierItem-{pid}-1"),
-                        "/StatusNotifierItem", "org.kde.StatusNotifierItem", "Activate", "ii", "0", "0"]).status().is_ok_and(|status| status.success());
-                    if shown {
+                    if platform::show_running(pid) {
                         return Ok(());
                     }
                 }
@@ -1861,6 +1832,7 @@ fn main() -> eframe::Result<()> {
     // X11 (XWayland) instead of Wayland: only there can the reward assistant's window be placed
     // above the game, which runs under XWayland with Proton.
     // SAFETY: no other thread exists yet.
+    #[cfg(unix)]
     unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
     eframe::run_native(
         "LinuxFrame",

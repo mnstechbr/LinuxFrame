@@ -48,7 +48,11 @@ pub fn ee_log() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("LINUXFRAME_EE_LOG") {
         return Some(path.into());
     }
+    #[cfg(windows)]
+    return Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Warframe\EE.log")).filter(|path| path.exists());
+    #[cfg(unix)]
     let home = PathBuf::from(std::env::var_os("HOME")?);
+    #[cfg(unix)]
     ["~/.steam/steam", "~/.local/share/Steam", "~/.var/app/com.valvesoftware.Steam/data/Steam"].iter()
         .map(|root| home.join(root.trim_start_matches("~/")).join("steamapps/compatdata/230410/pfx/drive_c/users/steamuser/AppData/Local/Warframe/EE.log"))
         .find(|path| path.exists())
@@ -57,11 +61,9 @@ pub fn ee_log() -> Option<PathBuf> {
 /// Follows EE.log from its current end and reports when a reward choice opens or closes. Handles
 /// the log being recreated when the game restarts. Never returns.
 pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Event)) -> ! {
-    use std::os::unix::fs::MetadataExt;
-    let identity = |meta: &std::fs::Metadata| (meta.dev(), meta.ino());
-    let start = std::fs::metadata(path).ok();
-    let mut position = start.as_ref().map_or(0, std::fs::Metadata::len);
-    let mut current = start.as_ref().map(identity);
+    let start = File::open(path).ok();
+    let mut position = start.as_ref().and_then(|file| file.metadata().ok()).map_or(0, |meta| meta.len());
+    let mut current = start.as_ref().and_then(identity);
     let mut pending = Vec::new();
     let mut trades = crate::trade::Reader::default();
     loop {
@@ -70,10 +72,11 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
         let Ok(meta) = file.metadata() else { continue };
         let length = meta.len();
         // A new file (the game restarted), even a longer one, is read from its start.
-        if length < position || current != Some(identity(&meta)) {
+        let now = identity(&file);
+        if length < position || current != now {
             position = 0;
             pending.clear();
-            current = Some(identity(&meta));
+            current = now;
             crate::combos::seen_in_log(None);
         }
         if length == position || file.seek(SeekFrom::Start(position)).is_err() {
@@ -118,6 +121,18 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
     }
 }
 
+/// Which file `file` is, to notice EE.log being deleted and written again.
+#[cfg(unix)]
+fn identity(file: &File) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
+}
+
+#[cfg(windows)]
+fn identity(file: &File) -> Option<(u64, u64)> {
+    crate::win::file_identity(file)
+}
+
 /// The game window in root coordinates and its pixels.
 pub struct Capture {
     pub x: i32,
@@ -132,17 +147,60 @@ pub fn capture() -> Result<Capture, Box<dyn std::error::Error>> {
 
 /// The visible game window, kept to grab it again without searching.
 pub struct Game {
+    #[cfg(unix)]
     connection: x11rb::rust_connection::RustConnection,
+    #[cfg(unix)]
     window: u32,
+    #[cfg(unix)]
+    root: u32,
     pub x: i32,
     pub y: i32,
     pub width: u16,
     pub height: u16,
-    root: u32,
     /// Test hook: a screenshot file stands in for the game window.
     test: Option<RgbImage>,
 }
 
+#[cfg(windows)]
+impl Game {
+    pub fn find() -> Result<Self, Box<dyn std::error::Error>> {
+        if let Some(path) = std::env::var_os("LINUXFRAME_REWARDS_IMAGE") {
+            let image = image::open(path)?.to_rgb8();
+            return Ok(Self { x: 0, y: 0, width: image.width() as u16, height: image.height() as u16, test: Some(image) });
+        }
+        let window = crate::win::game_window().ok_or("janela do Warframe não encontrada")?;
+        let [x, y, width, height] = crate::win::client_area(window).ok_or("janela do Warframe sem área")?;
+        Ok(Self { x, y, width: width as u16, height: height as u16, test: None })
+    }
+
+    /// Pixels of a part of the window, in window coordinates. Read from the screen: the strip
+    /// never covers the title or the names.
+    pub fn grab(&self, x: u16, y: u16, width: u16, height: u16) -> Result<RgbImage, Box<dyn std::error::Error>> {
+        if let Some(image) = &self.test {
+            return Ok(imageops::crop_imm(image, u32::from(x), u32::from(y), u32::from(width), u32::from(height)).to_image());
+        }
+        crate::win::grab_screen(self.x + i32::from(x), self.y + i32::from(y), i32::from(width), i32::from(height))
+    }
+
+    pub fn grab_screen(&self) -> Result<RgbImage, Box<dyn std::error::Error>> {
+        self.grab(0, 0, self.width, self.height)
+    }
+}
+
+impl Game {
+    pub fn capture(&self) -> Result<Capture, Box<dyn std::error::Error>> {
+        Ok(Capture { x: self.x, y: self.y, image: self.grab(0, 0, self.width, self.height)? })
+    }
+
+    /// Whether the fissure reward screen is showing: its title ("VOID FISSURE/REWARDS") is read
+    /// in a small corner of the window, cheap enough to check a few times a second.
+    pub fn reward_title(&self, ocr: &mut Ocr) -> Result<bool, Box<dyn std::error::Error>> {
+        let [x, y, width, height] = title_area(u32::from(self.width), u32::from(self.height));
+        Ok(shows_reward_title(&self.grab(x as u16, y as u16, width as u16, height as u16)?, ocr))
+    }
+}
+
+#[cfg(unix)]
 impl Game {
     pub fn find() -> Result<Self, Box<dyn std::error::Error>> {
         use x11rb::{connection::Connection, protocol::xproto::{AtomEnum, ConnectionExt, MapState, Window}};
@@ -212,17 +270,6 @@ impl Game {
         }
         self.pixels(self.root, self.x as i16, self.y as i16, self.width, self.height)
     }
-
-    pub fn capture(&self) -> Result<Capture, Box<dyn std::error::Error>> {
-        Ok(Capture { x: self.x, y: self.y, image: self.grab(0, 0, self.width, self.height)? })
-    }
-
-    /// Whether the fissure reward screen is showing: its title ("VOID FISSURE/REWARDS") is read
-    /// in a small corner of the window, cheap enough to check a few times a second.
-    pub fn reward_title(&self, ocr: &mut Ocr) -> Result<bool, Box<dyn std::error::Error>> {
-        let [x, y, width, height] = title_area(u32::from(self.width), u32::from(self.height));
-        Ok(shows_reward_title(&self.grab(x as u16, y as u16, width as u16, height as u16)?, ocr))
-    }
 }
 
 /// The title area (x, y, width, height) in a window of this size.
@@ -250,6 +297,13 @@ fn is_reward_title(text: &str) -> bool {
 /// focused fullscreen game above every managed window, but not above unmanaged ones, which also
 /// stay out of the taskbar and never take focus. Waits up to a second for the window to exist.
 /// Returns whether it had to change it (it lost its content and must be drawn again).
+/// On Windows the always-on-top flag already keeps the strip above a borderless game.
+#[cfg(windows)]
+pub fn float_above(_title: &str) -> Result<bool, Box<dyn std::error::Error>> {
+    Ok(false)
+}
+
+#[cfg(unix)]
 pub fn float_above(title: &str) -> Result<bool, Box<dyn std::error::Error>> {
     use x11rb::{connection::Connection, protocol::xproto::{AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt, StackMode}};
     let (connection, screen) = x11rb::connect(None)?;
@@ -289,6 +343,22 @@ pub fn float_above(title: &str) -> Result<bool, Box<dyn std::error::Error>> {
     Err("janela da faixa não encontrada".into())
 }
 
+/// Where Tesseract's language files are: the system default on Linux, the app folder on Windows.
+fn tessdata() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return crate::win::app_folder().map(|folder| folder.join("tessdata"));
+    #[cfg(unix)]
+    None
+}
+
+/// Whether Tesseract can read Portuguese names (tesseract-langpack-por on Linux).
+pub fn portuguese() -> bool {
+    match tessdata() {
+        Some(folder) => folder.join("por.traineddata").exists(),
+        None => ["/usr/share/tesseract/tessdata/por.traineddata", "/usr/share/tessdata/por.traineddata"].iter().any(|path| Path::new(path).exists()),
+    }
+}
+
 /// Tesseract through its C API, loaded at run time so the app works without it.
 pub struct Ocr {
     _library: libloading::Library,
@@ -312,7 +382,12 @@ impl Ocr {
     pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
         // SAFETY: the symbols are Tesseract's stable C API (capi.h) with matching signatures.
         unsafe {
-            let library = ["libtesseract.so.5.5", "libtesseract.so.5", "libtesseract.so"].iter()
+            #[cfg(unix)]
+            let names = ["libtesseract.so.5.5", "libtesseract.so.5", "libtesseract.so"];
+            // The installer puts it next to LinuxFrame.exe, which Windows searches first.
+            #[cfg(windows)]
+            let names = ["libtesseract-5.dll", "libtesseract-5.5.dll", "tesseract55.dll"];
+            let library = names.iter()
                 .find_map(|name| libloading::Library::new(name).ok()).ok_or("Tesseract não instalado")?;
             let create: libloading::Symbol<unsafe extern "C" fn() -> *mut c_void> = library.get(b"TessBaseAPICreate")?;
             let init: libloading::Symbol<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int> = library.get(b"TessBaseAPIInit3")?;
@@ -325,9 +400,9 @@ impl Ocr {
             let delete = *library.get(b"TessBaseAPIDelete")?;
             let api = create();
             // Portuguese too when its data is installed (tesseract-langpack-por).
-            let portuguese = ["/usr/share/tesseract/tessdata/por.traineddata", "/usr/share/tessdata/por.traineddata"].iter().any(|path| Path::new(path).exists());
-            let language = CString::new(if portuguese { "eng+por" } else { "eng" })?;
-            if init(api, std::ptr::null(), language.as_ptr()) != 0 {
+            let language = CString::new(if portuguese() { "eng+por" } else { "eng" })?;
+            let data = tessdata().map(|path| CString::new(path.to_string_lossy().into_owned())).transpose()?;
+            if init(api, data.as_ref().map_or(std::ptr::null(), |path| path.as_ptr()), language.as_ptr()) != 0 {
                 return Err("Tesseract sem o idioma inglês (tesseract-langpack-eng)".into());
             }
             let (name, letters) = (CString::new("tessedit_char_whitelist")?, CString::new("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÁÂÃÀÇÉÊÍÓÔÕÚáâãàçéêíóôõú &-':()")?);

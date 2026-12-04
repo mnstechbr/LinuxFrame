@@ -63,20 +63,18 @@ pub struct Price {
 }
 
 pub fn default_path() -> Option<PathBuf> {
-    let root = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/share")))?;
-    Some(root.join("linuxframe/linuxframe.sqlite"))
+    Some(crate::platform::data_dir()?.join("linuxframe.sqlite"))
 }
 
 impl History {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
-        use std::os::unix::fs::PermissionsExt;
         if let Some(folder) = path.parent() {
             let _ = std::fs::create_dir_all(folder);
         }
         let history = Self::with(Connection::open(path)?)?;
         // Account data: private like the snapshot. SQLite gives its -wal/-shm files the same mode.
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        #[cfg(unix)]
+        let _ = std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
         Ok(history)
     }
 

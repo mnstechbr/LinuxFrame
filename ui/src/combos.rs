@@ -17,6 +17,7 @@ const TITLE: &str = "LinuxFrame combos";
 /// How long Lavos holds a key to imbue its element (a shorter press is a cast).
 const HOLD: Duration = Duration::from_millis(300);
 /// X keycodes of the number row 1–4 (evdev + 8), the same on every keyboard layout.
+#[cfg(unix)]
 const KEYS: [u8; 4] = [10, 11, 12, 13];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -360,7 +361,41 @@ fn card(painter: &egui::Painter, origin: egui::Pos2, frame: &Frame, pressed: &[u
     }
 }
 
+/// Number keys 1–4, polled (no hook needed, and the game never sees the app).
+#[cfg(windows)]
+fn follow_keys(keys: &Mutex<Keys>, ctx: &Context) -> Result<(), Box<dyn std::error::Error>> {
+    let mut down = [false; 4];
+    loop {
+        let mut changed = false;
+        for (index, was) in down.iter_mut().enumerate() {
+            let key = index as u8 + 1;
+            let now = crate::win::digit_down(key);
+            if now != *was {
+                *was = now;
+                if now { lock(keys).press(key) } else { lock(keys).release(key) }
+                changed = true;
+            }
+        }
+        if changed {
+            ctx.request_repaint();
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(windows)]
+fn follow_focus(focus: &Mutex<Focus>, ctx: &Context, test: bool) -> Result<(), Box<dyn std::error::Error>> {
+    loop {
+        let found = if test { Some([0, 0, 1920, 1080]) } else { crate::win::focused_game() };
+        if std::mem::replace(&mut *lock(focus), found) != found {
+            ctx.request_repaint();
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
 /// Number keys 1–4 from XInput2 raw events (no autorepeat), for as long as the app runs.
+#[cfg(unix)]
 fn follow_keys(keys: &Mutex<Keys>, ctx: &Context) -> Result<(), Box<dyn std::error::Error>> {
     use x11rb::{connection::Connection, protocol::{xinput::{self, ConnectionExt}, Event}};
     let (connection, screen) = x11rb::connect(None)?;
@@ -382,6 +417,7 @@ fn follow_keys(keys: &Mutex<Keys>, ctx: &Context) -> Result<(), Box<dyn std::err
 }
 
 /// The game window while it has the focus; checked a few times a second.
+#[cfg(unix)]
 fn follow_focus(focus: &Mutex<Focus>, ctx: &Context, test: bool) -> Result<(), Box<dyn std::error::Error>> {
     use x11rb::{connection::Connection, protocol::xproto::{AtomEnum, ConnectionExt}};
     let (connection, screen) = x11rb::connect(None)?;

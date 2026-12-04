@@ -57,10 +57,7 @@ struct Preferences {
 }
 
 fn config_path() -> Option<PathBuf> {
-    let folder = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-    })?;
-    Some(folder.join("linuxframe/settings.json"))
+    Some(crate::platform::config_dir()?.join("settings.json"))
 }
 
 pub fn load() -> Language {
