@@ -782,3 +782,13 @@ mod tests {
         assert!(closest("rme Blueprint", &parts).is_none(), "neither Forma nor Gram is on the card");
     }
 }
+
+/// Tesseract really loads and reads (on Windows: the DLLs and tessdata next to the test program).
+#[cfg(test)]
+#[test]
+#[ignore = "needs Tesseract installed"]
+fn ocr_reads_the_reward_title() {
+    let title = image::open(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reward-title.png")).unwrap().to_rgb8();
+    let mut ocr = Ocr::new().expect("Tesseract loads");
+    assert!(shows_reward_title(&title, &mut ocr));
+}

@@ -42,6 +42,16 @@ jobs:
           done
           ls -la app app/tessdata
 
+      - name: Check that Tesseract loads and reads
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          New-Item -ItemType Directory -Force ui/target/release/deps | Out-Null
+          Copy-Item app/*.dll, app/tessdata ui/target/release/deps -Recurse -Force
+          cd ui
+          cargo test --release --locked ocr_reads -- --ignored
+
       - name: Build the installer
         shell: pwsh
         run: |
