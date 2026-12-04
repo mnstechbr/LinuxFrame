@@ -1,11 +1,11 @@
 use crate::{invalid, inventory::Snapshot};
 use memchr::memmem;
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::fs;
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    fs::{self, File},
     io,
-    os::unix::fs::{FileExt, MetadataExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread,
@@ -20,13 +20,27 @@ const ENTRY_SIZE: usize = 256;
 const LINK_OFFSET: u64 = 24;
 static STOPPED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(unix)]
 extern "C" fn stop(_: libc::c_int) {
     STOPPED.store(true, Ordering::Relaxed);
 }
 
+#[cfg(unix)]
 pub fn install_interrupt_handler() -> io::Result<()> {
     // The handler performs only one lock-free atomic store.
     if unsafe { libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+pub fn install_interrupt_handler() -> io::Result<()> {
+    unsafe extern "system" fn stop(_: u32) -> windows_sys::core::BOOL {
+        STOPPED.store(true, Ordering::Relaxed);
+        1
+    }
+    if unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(stop), 1) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -36,7 +50,9 @@ pub fn stopped() -> bool {
     STOPPED.load(Ordering::Relaxed)
 }
 
+#[cfg(unix)]
 pub fn find_process() -> io::Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
     // getuid has no pointer arguments and matches the Python collector's ownership check.
     let uid = unsafe { libc::getuid() };
     let mut matches = None;
@@ -59,6 +75,12 @@ pub fn find_process() -> io::Result<Option<PathBuf>> {
     Ok(matches.map(|(_, path)| path))
 }
 
+/// The game's process id, as a path whose file name is the id (the shape callers get on Linux).
+#[cfg(windows)]
+pub fn find_process() -> io::Result<Option<PathBuf>> {
+    windows::find_process().map(|pid| pid.map(|pid| PathBuf::from(pid.to_string())))
+}
+
 struct Region {
     start: u64,
     end: u64,
@@ -66,6 +88,7 @@ struct Region {
     path: String,
 }
 
+#[cfg(unix)]
 impl Region {
     fn parse(line: &str) -> Option<Self> {
         let mut fields = line.split_whitespace();
@@ -81,13 +104,21 @@ impl Region {
     }
 }
 
+#[cfg(unix)]
 struct ProcessMemory {
     process: PathBuf,
     start: String,
     regions: Vec<Region>,
-    memory: File,
+    memory: fs::File,
 }
 
+#[cfg(windows)]
+struct ProcessMemory {
+    process: windows::Process,
+    regions: Vec<Region>,
+}
+
+#[cfg(unix)]
 fn process_start_time(process: &Path) -> io::Result<String> {
     let stat = fs::read_to_string(process.join("stat"))?;
     stat.rsplit_once(") ")
@@ -105,22 +136,40 @@ fn dword(data: &[u8], offset: usize) -> Option<u32> {
 }
 
 impl ProcessMemory {
+    #[cfg(unix)]
     fn open(process: &Path) -> io::Result<Self> {
         let start = process_start_time(process)?;
         let regions = fs::read_to_string(process.join("maps"))?.lines().filter_map(Region::parse).collect();
-        let memory = File::open(process.join("mem"))?;
+        let memory = fs::File::open(process.join("mem"))?;
         Ok(Self { process: process.to_owned(), start, regions, memory })
     }
 
+    #[cfg(windows)]
+    fn open(process: &Path) -> io::Result<Self> {
+        let pid = process.to_str().and_then(|pid| pid.parse().ok()).ok_or_else(|| invalid("PID inválido"))?;
+        let process = windows::Process::open(pid)?;
+        let regions = process.regions();
+        Ok(Self { process, regions })
+    }
+
+    #[cfg(unix)]
     fn alive(&self) -> bool {
         process_start_time(&self.process).is_ok_and(|start| start == self.start)
+    }
+
+    #[cfg(windows)]
+    fn alive(&self) -> bool {
+        self.process.alive()
     }
 
     fn read(&self, address: u64, buffer: &mut [u8]) -> usize {
         if address == 0 || address >= 1 << 47 {
             return 0;
         }
-        self.memory.read_at(buffer, address).unwrap_or_default()
+        #[cfg(unix)]
+        return std::os::unix::fs::FileExt::read_at(&self.memory, buffer, address).unwrap_or_default();
+        #[cfg(windows)]
+        return self.process.read(address, buffer);
     }
 
     fn pointer(&self, address: u64) -> u64 {
@@ -342,5 +391,121 @@ impl Collector {
             eprintln!("Diagnóstico da captura: candidatos {}, documentos validados {}.", self.detected, self.validated);
         }
         None
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    //! The same view of the game's memory on Windows: regions from VirtualQueryEx, reads through
+    //! ReadProcessMemory. The executable's own regions carry its name as path, private memory none.
+    use super::Region;
+    use std::{io, mem::size_of};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, HMODULE, INVALID_HANDLE_VALUE, STILL_ACTIVE},
+        System::{
+            Diagnostics::{Debug::ReadProcessMemory, ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS}},
+            Memory::{VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_IMAGE, MEM_PRIVATE, PAGE_EXECUTE_READWRITE, PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_READWRITE, PAGE_WRITECOPY},
+            ProcessStatus::K32EnumProcessModules,
+            Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ},
+        },
+    };
+
+    pub fn find_process() -> io::Result<Option<u32>> {
+        // SAFETY: the snapshot handle is checked and closed; the entry has its size set as required.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot == INVALID_HANDLE_VALUE {
+                return Err(io::Error::last_os_error());
+            }
+            let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            let mut found = None;
+            let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+            while more {
+                let length = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
+                if String::from_utf16_lossy(&entry.szExeFile[..length]).eq_ignore_ascii_case("warframe.x64.exe")
+                    && found.is_none_or(|prior| entry.th32ProcessID < prior)
+                {
+                    found = Some(entry.th32ProcessID);
+                }
+                more = Process32NextW(snapshot, &mut entry) != 0;
+            }
+            CloseHandle(snapshot);
+            Ok(found)
+        }
+    }
+
+    pub struct Process(HANDLE);
+
+    // SAFETY: a process handle is a kernel object id, usable from any thread.
+    unsafe impl Send for Process {}
+
+    impl Drop for Process {
+        fn drop(&mut self) {
+            // SAFETY: the handle came from OpenProcess and is closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    impl Process {
+        pub fn open(pid: u32) -> io::Result<Self> {
+            // SAFETY: plain call; a null handle is turned into the OS error.
+            let handle = unsafe { OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION, 0, pid) };
+            if handle.is_null() {
+                let error = io::Error::last_os_error();
+                // A process that already ended reads as "not found", as on Linux.
+                return Err(if error.raw_os_error() == Some(87) { io::ErrorKind::NotFound.into() } else { error });
+            }
+            Ok(Self(handle))
+        }
+
+        pub fn alive(&self) -> bool {
+            let mut code = 0;
+            // SAFETY: the handle is open and `code` outlives the call.
+            unsafe { GetExitCodeProcess(self.0, &mut code) != 0 && code == STILL_ACTIVE as u32 }
+        }
+
+        pub fn read(&self, address: u64, buffer: &mut [u8]) -> usize {
+            let mut read = 0;
+            // SAFETY: the buffer is valid for its length; the remote address is only read by the OS.
+            let ok = unsafe { ReadProcessMemory(self.0, address as *const _, buffer.as_mut_ptr().cast(), buffer.len(), &mut read) };
+            if ok != 0 { read } else { 0 }
+        }
+
+        fn image_base(&self) -> u64 {
+            let mut module: HMODULE = std::ptr::null_mut();
+            let mut needed = 0;
+            // SAFETY: room for one module handle; the first module is the executable.
+            let ok = unsafe { K32EnumProcessModules(self.0, &mut module, size_of::<HMODULE>() as u32, &mut needed) };
+            if ok != 0 { module as u64 } else { 0 }
+        }
+
+        pub fn regions(&self) -> Vec<Region> {
+            let image = self.image_base();
+            let mut regions = Vec::new();
+            let mut address = 0u64;
+            let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is a valid out-structure of the size passed.
+            while unsafe { VirtualQueryEx(self.0, address as *const _, &mut info, size_of::<MEMORY_BASIC_INFORMATION>()) } != 0 {
+                let start = info.BaseAddress as u64;
+                let end = start.saturating_add(info.RegionSize as u64);
+                if info.State == MEM_COMMIT && info.Protect & PAGE_GUARD == 0 {
+                    let writable = info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0;
+                    let path = if info.Type == MEM_IMAGE && image != 0 && info.AllocationBase as u64 == image {
+                        "/warframe.x64.exe"
+                    } else if info.Type == MEM_PRIVATE {
+                        ""
+                    } else {
+                        "[mapped]"
+                    };
+                    regions.push(Region { start, end, writable, path: path.into() });
+                }
+                if end <= address {
+                    break;
+                }
+                address = end;
+            }
+            regions
+        }
     }
 }
