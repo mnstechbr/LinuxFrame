@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.11
+Version:        0.1.12
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -45,6 +45,10 @@ desktop-file-install --dir=%{buildroot}%{_datadir}/applications local.LinuxFrame
 %{_datadir}/icons/hicolor/256x256/apps/linuxframe.png
 
 %changelog
+* Fri Dec 04 2026 mnstechbr - 0.1.12-1
+- Settings: "Atualizar agora" downloads the new version, installs it and reopens the app.
+- Windows: first version, built by GitHub with Tesseract included.
+
 * Fri Dec 04 2026 mnstechbr - 0.1.11-1
 - Market: item cards with images, a trade-window preview and recent trades.
 - Market: trades confirmed in the game close the matching warframe.market order.
