@@ -675,12 +675,28 @@ impl LinuxFrame {
             let (text, color) = match &update {
                 feedback::Update::Checking => (lang.text("Verificando se há versão nova…", "Checking for a new version…").to_owned(), MUTED),
                 feedback::Update::Current => (lang.text("Você está na versão mais recente.", "You have the latest version.").to_owned(), TEAL),
-                feedback::Update::Newer(tag) => (format!("{} {tag}", lang.text("Nova versão disponível:", "New version available:")), AMBER),
+                feedback::Update::Newer(tag, _) => (format!("{} {tag}", lang.text("Nova versão disponível:", "New version available:")), AMBER),
                 feedback::Update::Unknown => (lang.text("Não foi possível verificar a versão mais recente.", "Could not check for the latest version.").to_owned(), MUTED),
             };
             ui.label(RichText::new(text).color(color));
-            if matches!(update, feedback::Update::Newer(_)) {
-                ui.hyperlink_to(lang.text("Baixar no GitHub", "Download on GitHub"), format!("{}/releases/latest", feedback::REPOSITORY));
+            if let feedback::Update::Newer(_, installer) = &update {
+                match (installer, feedback::installing()) {
+                    (Some(url), feedback::Install::Idle | feedback::Install::Failed(_)) => {
+                        if let feedback::Install::Failed(error) = feedback::installing() {
+                            ui.label(RichText::new(format!("{} {error}", lang.text("A atualização falhou:", "The update failed:"))).color(AMBER));
+                        }
+                        if ui.button(lang.text("Atualizar agora", "Update now")).clicked() {
+                            feedback::install(url.clone(), ui.ctx());
+                        }
+                    }
+                    (Some(_), feedback::Install::Working) => {
+                        ui.label(RichText::new(lang.text("Baixando e instalando… o LinuxFrame reabre sozinho.", "Downloading and installing… LinuxFrame reopens by itself.")).color(MUTED));
+                    }
+                    (Some(_), feedback::Install::Done) => {}
+                    (None, _) => {
+                        ui.hyperlink_to(lang.text("Baixar no GitHub", "Download on GitHub"), format!("{}/releases/latest", feedback::REPOSITORY));
+                    }
+                }
             }
         });
         // Sync: who follows the game and when the inventory last changed.
@@ -1216,6 +1232,11 @@ impl LinuxFrame {
     /// tray shows it again or quits.
     fn tray_requests(&mut self, ctx: &Context) {
         use std::sync::atomic::Ordering;
+        // The update is installed (or its installer runs): close for good so it can reopen.
+        if feedback::installing() == feedback::Install::Done && !self.quitting {
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         let Some(request) = &self.tray else { return };
         match request.swap(tray::NONE, Ordering::Relaxed) {
             tray::SHOW => {

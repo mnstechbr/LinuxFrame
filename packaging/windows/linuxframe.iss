@@ -26,6 +26,8 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+; The app reopens from [Run]; a second restart would only show the running one.
+RestartApplications=no
 
 [Languages]
 Name: "pt"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -43,4 +45,4 @@ Name: "{group}\LinuxFrame"; Filename: "{app}\linuxframe.exe"; IconFilename: "{ap
 Name: "{autodesktop}\LinuxFrame"; Filename: "{app}\linuxframe.exe"; IconFilename: "{app}\linuxframe.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\linuxframe.exe"; Description: "{cm:LaunchProgram,LinuxFrame}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\linuxframe.exe"; Description: "{cm:LaunchProgram,LinuxFrame}"; Flags: nowait postinstall

@@ -75,8 +75,9 @@ pub fn dialog(ctx: &egui::Context, draft: &mut Option<String>, environment: &str
 pub enum Update {
     Checking,
     Current,
-    /// A newer published version (its tag).
-    Newer(String),
+    /// A newer published version: its tag and, when this install can update itself, the
+    /// installer to download (the Setup on Windows, the RPM on Fedora).
+    Newer(String, Option<String>),
     /// The check could not be made (offline, repository private, nothing published).
     Unknown,
 }
@@ -89,8 +90,8 @@ pub fn update(ctx: &egui::Context) -> Update {
         let state = Arc::new(Mutex::new(Update::Checking));
         let (shared, ctx) = (state.clone(), ctx.clone());
         let _ = std::thread::Builder::new().name("versao".into()).spawn(move || {
-            let found = latest_tag().map_or(Update::Unknown, |tag| {
-                if newer(&tag, env!("CARGO_PKG_VERSION")) { Update::Newer(tag) } else { Update::Current }
+            let found = latest().map_or(Update::Unknown, |(tag, installer)| {
+                if newer(&tag, env!("CARGO_PKG_VERSION")) { Update::Newer(tag, installer) } else { Update::Current }
             });
             if let Ok(mut state) = shared.lock() {
                 *state = found;
@@ -102,13 +103,102 @@ pub fn update(ctx: &egui::Context) -> Update {
     state.lock().map_or(Update::Unknown, |state| state.clone())
 }
 
-fn latest_tag() -> Option<String> {
+/// The latest release's tag and the installer for this system among its files.
+fn latest() -> Option<(String, Option<String>)> {
     let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(8))).build().into();
     let api = REPOSITORY.replace("https://github.com/", "https://api.github.com/repos/");
     let mut response = agent.get(format!("{api}/releases/latest"))
         .header("User-Agent", "LinuxFrame/0.1 (update check)").header("Accept", "application/vnd.github+json").call().ok()?;
     let value: serde_json::Value = response.body_mut().read_json().ok()?;
-    value["tag_name"].as_str().map(str::to_owned)
+    let tag = value["tag_name"].as_str()?.to_owned();
+    let installer = value["assets"].as_array().into_iter().flatten()
+        .filter(|asset| asset["name"].as_str().is_some_and(is_installer))
+        .find_map(|asset| asset["browser_download_url"].as_str().map(str::to_owned))
+        .filter(|_| can_install());
+    Some((tag, installer))
+}
+
+#[cfg(windows)]
+fn is_installer(name: &str) -> bool {
+    name.starts_with("LinuxFrame-Setup") && name.ends_with(".exe")
+}
+
+#[cfg(unix)]
+fn is_installer(name: &str) -> bool {
+    name.ends_with(".x86_64.rpm")
+}
+
+/// Windows: always (the Setup installs per user). Linux: only the RPM install in /usr/bin, on a
+/// system with dnf and pkexec to ask for the password.
+fn can_install() -> bool {
+    #[cfg(windows)]
+    return true;
+    #[cfg(unix)]
+    {
+        let installed = std::env::current_exe().is_ok_and(|exe| exe.starts_with("/usr/bin"));
+        installed && ["/usr/bin/dnf", "/usr/bin/pkexec"].iter().all(|tool| std::path::Path::new(tool).exists())
+    }
+}
+
+/// Where "Atualizar agora" is.
+#[derive(Clone, PartialEq)]
+pub enum Install {
+    Idle,
+    Working,
+    Failed(String),
+    /// Installed (Linux) or the Setup is running (Windows): the app closes now and opens again.
+    Done,
+}
+
+fn install_state() -> &'static std::sync::Mutex<Install> {
+    static STATE: std::sync::OnceLock<std::sync::Mutex<Install>> = std::sync::OnceLock::new();
+    STATE.get_or_init(|| std::sync::Mutex::new(Install::Idle))
+}
+
+pub fn installing() -> Install {
+    install_state().lock().map_or(Install::Idle, |state| state.clone())
+}
+
+/// Downloads `url` and installs it in the background.
+pub fn install(url: String, ctx: &egui::Context) {
+    let set = |state: Install| if let Ok(mut current) = install_state().lock() { *current = state };
+    set(Install::Working);
+    let ctx = ctx.clone();
+    let _ = std::thread::Builder::new().name("atualizar".into()).spawn(move || {
+        let outcome = download(&url).and_then(|file| run_installer(&file));
+        set(outcome.map_or_else(Install::Failed, |()| Install::Done));
+        ctx.request_repaint();
+    });
+}
+
+fn download(url: &str) -> Result<std::path::PathBuf, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(600))).build().into();
+    let mut response = agent.get(url).header("User-Agent", "LinuxFrame/0.1 (update)").call().map_err(|error| error.to_string())?;
+    let name = url.rsplit('/').next().unwrap_or("linuxframe-update");
+    let folder = crate::platform::cache_dir();
+    std::fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    let path = folder.join(name);
+    let mut file = std::fs::File::create(&path).map_err(|error| error.to_string())?;
+    std::io::copy(&mut response.body_mut().with_config().limit(500 << 20).reader(), &mut file).map_err(|error| error.to_string())?;
+    Ok(path)
+}
+
+/// The Setup closes this app, installs and opens the new version.
+#[cfg(windows)]
+fn run_installer(setup: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new(setup).args(["/SILENT", "/SUPPRESSMSGBOXES", "/CLOSEAPPLICATIONS", "/NORESTART"]).spawn().map(drop).map_err(|error| error.to_string())
+}
+
+/// dnf through pkexec (the system asks for the password), then a new app once this one closes.
+#[cfg(unix)]
+fn run_installer(rpm: &std::path::Path) -> Result<(), String> {
+    let status = std::process::Command::new("pkexec").arg("dnf").arg("install").arg("-y").arg(rpm).status().map_err(|error| error.to_string())?;
+    match status.code() {
+        Some(0) => {}
+        Some(126 | 127) => return Err("senha não confirmada".into()),
+        _ => return Err(format!("o dnf falhou ({status})")),
+    }
+    std::process::Command::new("sh").args(["-c", "sleep 2; exec /usr/bin/linuxframe"]).spawn().map(drop).map_err(|error| error.to_string())
 }
 
 /// Whether release tag `tag` ("v0.2.0") is newer than `version` ("0.1.0").
