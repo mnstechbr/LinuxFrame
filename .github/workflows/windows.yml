@@ -47,10 +47,13 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          New-Item -ItemType Directory -Force ui/target/release/deps | Out-Null
-          Copy-Item app/*.dll, app/tessdata ui/target/release/deps -Recurse -Force
           cd ui
-          cargo test --release --locked ocr_reads -- --ignored
+          # The test program looks for the DLLs and tessdata in its own folder, as the app does.
+          $exe = (cargo test --release --locked --no-run --message-format=json | ConvertFrom-Json |
+            Where-Object { $_.profile.test -and $_.executable }).executable | Select-Object -First 1
+          Copy-Item ../app/*.dll, ../app/tessdata (Split-Path $exe) -Recurse -Force
+          & $exe ocr_reads --ignored
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Build the installer
         shell: pwsh
