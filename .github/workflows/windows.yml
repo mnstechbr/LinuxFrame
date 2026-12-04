@@ -1,0 +1,56 @@
+# Builds LinuxFrame-Setup.exe on a Windows machine. Tesseract (for reading the reward screen) comes
+# from MSYS2 and ships next to linuxframe.exe with its language files.
+name: Windows installer
+
+on:
+  push:
+    branches: [windows, main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-tesseract-ocr
+
+      - name: Build linuxframe.exe
+        working-directory: ui
+        env:
+          # No Visual C++ runtime needed on the player's PC.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked
+
+      - name: Gather the program, Tesseract and its language files
+        shell: msys2 {0}
+        run: |
+          set -e
+          mkdir -p app/tessdata
+          cp ui/target/release/linuxframe.exe app/
+          tess=$(ls /mingw64/bin/libtesseract-*.dll | head -1)
+          echo "Tesseract: $tess"
+          cp "$tess" app/
+          # Every MinGW DLL Tesseract needs (Windows' own DLLs are left out).
+          ldd "$tess" | awk '/\/mingw64\// {print $3}' | sort -u | xargs -I{} cp {} app/
+          for lang in eng por osd; do
+            curl -fsSL -o app/tessdata/$lang.traineddata https://github.com/tesseract-ocr/tessdata/raw/4.1.0/$lang.traineddata
+          done
+          ls -la app app/tessdata
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path ui/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          Copy-Item packaging/windows/* .
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" "/DSource=$PWD\app" linuxframe.iss
+          Get-ChildItem LinuxFrame-Setup-*.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinuxFrame-Setup
+          path: LinuxFrame-Setup-*.exe
