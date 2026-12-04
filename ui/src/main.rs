@@ -27,6 +27,7 @@ mod routes;
 mod stats;
 mod tray;
 mod wiki;
+mod trade;
 mod wfm;
 
 use art::Art;
@@ -231,6 +232,8 @@ struct LinuxFrame {
     /// warframe.market account, started the first time the Market page opens.
     account: Option<wfm::Account>,
     market_page: market_view::Page,
+    /// Picture of each market slug, built once the catalog is in.
+    market_images: std::collections::HashMap<String, String>,
     /// Image cache folder, and its file count and size once measured on the Settings page.
     art_dir: PathBuf,
     art_usage: Option<(usize, u64)>,
@@ -331,8 +334,10 @@ impl LinuxFrame {
             report: None,
             catalog,
             catalog_updates,
-            account: None,
+            // A kept session starts with the app, so trades close their orders without the page open.
+            account: wfm::saved_session().then(|| wfm::Account::new(&cc.egui_ctx)),
             market_page: market_view::Page::default(),
+            market_images: Default::default(),
             art_dir: directory.clone(),
             art_usage: None,
         };
@@ -576,13 +581,17 @@ impl LinuxFrame {
             let price = self.pricing.prices.get(query.slug()).and_then(|price| price.sell);
             // Relics are listed per refinement the account holds; the price is the intact one's.
             let refined: Vec<market_view::Sellable> = item.refinements.iter().filter_map(|(level, presence)| match presence {
-                Presence::Owned(count) if *count > 0 => Some((item.name.clone(), *count, price.filter(|_| *level == 0), query.slug().to_owned(), max_rank, profile::RELIC_SUBTYPES.get(*level).copied())),
+                Presence::Owned(count) if *count > 0 => Some((item.name.clone(), *count, price.filter(|_| *level == 0), query.slug().to_owned(), max_rank, profile::RELIC_SUBTYPES.get(*level).copied(), item.image.clone())),
                 _ => None,
             }).collect();
-            Some(if refined.is_empty() { vec![(item.name.clone(), quantity, price, query.slug().to_owned(), max_rank, None)] } else { refined })
+            Some(if refined.is_empty() { vec![(item.name.clone(), quantity, price, query.slug().to_owned(), max_rank, None, item.image.clone())] } else { refined })
         }).flatten().collect();
         sellable.sort_by(|a, b| b.2.unwrap_or_default().total_cmp(&a.2.unwrap_or_default()).then_with(|| a.0.cmp(&b.0)));
-        market_view::show(ui, &mut self.market_page, account, &sellable, self.language);
+        if self.market_images.is_empty() {
+            self.market_images = self.items.iter().filter(|item| item.tradable == Some(true))
+                .filter_map(|item| Some((market_query(item)?.slug().to_owned(), item.image.clone()?))).collect();
+        }
+        market_view::show(ui, &mut self.market_page, account, &sellable, &self.market_images, &mut self.art, self.language);
     }
 
     fn farm_page(&mut self, ui: &mut Ui) {

@@ -63,6 +63,7 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
     let mut position = start.as_ref().map_or(0, std::fs::Metadata::len);
     let mut current = start.as_ref().map(identity);
     let mut pending = Vec::new();
+    let mut trades = crate::trade::Reader::default();
     loop {
         std::thread::sleep(Duration::from_millis(100));
         let Ok(mut file) = File::open(path) else { continue };
@@ -91,6 +92,10 @@ pub fn follow(path: &Path, notes: Option<PathBuf>, mut on_event: impl FnMut(Even
                 if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(notes) {
                     let _ = writeln!(file, "{}", line.trim_end());
                 }
+            }
+            if let Some(trade) = trades.line(&line) {
+                crate::trade::record(&trade);
+                crate::wfm::traded(trade);
             }
             if let Some(frame) = crate::combos::loaded_in_log(&line) {
                 crate::combos::seen_in_log(frame);

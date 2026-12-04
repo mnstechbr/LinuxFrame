@@ -79,6 +79,8 @@ pub enum Action {
     /// Records `quantity` as traded: a full close removes the order.
     Close { id: String, quantity: u32 },
     Delete { id: String },
+    /// A trade the game confirmed: close the order it settled.
+    Traded(crate::trade::Trade),
 }
 
 #[derive(Default)]
@@ -103,10 +105,12 @@ pub struct Account {
 
 impl Account {
     pub fn new(ctx: &eframe::egui::Context) -> Self {
-        let state = Arc::new(Mutex::new(State { keyring: which_secret_tool(), ..State::default() }));
+        // Busy from the start: the worker loads the catalog and restores the saved session first.
+        let state = Arc::new(Mutex::new(State { keyring: which_secret_tool(), busy: true, ..State::default() }));
         let (send, receive) = mpsc::channel();
         let (shared, ctx) = (state.clone(), ctx.clone());
         let _ = std::thread::Builder::new().name("warframe-market".into()).spawn(move || worker(&shared, &receive, &ctx));
+        *SENDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(send.clone());
         Self { state, send }
     }
 
@@ -117,6 +121,21 @@ impl Account {
         }
         let _ = self.send.send(command);
     }
+}
+
+/// The worker's queue, for trades read from EE.log on another thread.
+static SENDER: Mutex<Option<mpsc::Sender<Action>>> = Mutex::new(None);
+
+/// Hands a finished trade to the worker; without a market account it stays only in the list.
+pub fn traded(trade: crate::trade::Trade) {
+    if let Some(send) = SENDER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref() {
+        let _ = send.send(Action::Traded(trade));
+    }
+}
+
+/// Whether a session was kept, so the account starts with the app and follows trades.
+pub fn saved_session() -> bool {
+    load_token().is_some()
 }
 
 fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
@@ -277,6 +296,11 @@ fn worker(state: &Mutex<State>, receive: &mpsc::Receiver<Action>, ctx: &eframe::
                 .and_then(|_| after(&mut client, state, lang.text("Venda registrada.", "Sale recorded."))),
             Action::Delete { id } => client.call("DELETE", &format!("/v2/order/{id}"), None)
                 .and_then(|_| after(&mut client, state, lang.text("Oferta excluída.", "Order deleted."))),
+            Action::Traded(trade) => {
+                let result = close_traded(&mut client, state, &trade);
+                crate::trade::noted(trade.at, match &result { Ok(text) | Err(text) => text.clone() });
+                result
+            }
         };
         done(result);
     }
@@ -288,6 +312,48 @@ fn after(client: &mut Client, state: &Mutex<State>, done: &str) -> Result<String
     refresh(client, state).map(|()| done.to_owned()).map_err(|error| {
         format!("{done} {} {error}", client.lang.text("A lista de ofertas não atualizou:", "The order list did not reload:"))
     })
+}
+
+/// Closes the order a trade settled: items sold for platinum close sell orders, items bought
+/// with platinum close buy orders. Trades without platinum are not market deals.
+fn close_traded(client: &mut Client, state: &Mutex<State>, trade: &crate::trade::Trade) -> Result<String, String> {
+    let lang = client.lang;
+    if client.token.is_none() {
+        return Err(lang.text("Sem conta do warframe.market: feche a oferta no site.", "No warframe.market account: close the order on the site.").into());
+    }
+    let (kind, items) = if trade.platinum_got() > 0 {
+        ("sell", &trade.gave)
+    } else if trade.platinum_gave() > 0 {
+        ("buy", &trade.got)
+    } else {
+        return Ok(lang.text("Troca sem platina: nenhuma oferta alterada.", "Trade without platinum: no order changed.").into());
+    };
+    refresh(client, state)?;
+    let mut closes = Vec::new();
+    {
+        let shared = lock(state);
+        for (name, count) in items.iter().filter(|(name, _)| name != "Platinum") {
+            let (plain, subtype) = crate::trade::plain_name(name);
+            let found = shared.orders.iter().find(|order| order.kind == kind
+                && (subtype.is_none() || order.subtype.as_deref() == subtype)
+                && shared.catalog.get(&order.item_id).is_some_and(|item| item.name(false).eq_ignore_ascii_case(plain) || item.name(true).eq_ignore_ascii_case(plain)));
+            if let Some(order) = found {
+                // The market closes whole lots, at most what the order still has.
+                let lot = order.per_trade.unwrap_or(1).max(1).min(order.quantity.max(1));
+                let quantity = ((*count).min(order.quantity) / lot * lot).max(lot);
+                closes.push((order.id.clone(), quantity, format!("{plain} ×{quantity}")));
+            }
+        }
+    }
+    if closes.is_empty() {
+        return Ok(lang.text("Nenhuma oferta sua corresponde a esta troca.", "None of your orders matches this trade.").into());
+    }
+    let mut done = Vec::new();
+    for (id, quantity, label) in closes {
+        client.call("POST", &format!("/v2/order/{id}/close"), Some(json!({ "quantity": quantity })))?;
+        done.push(label);
+    }
+    after(client, state, &format!("{} {}.", lang.text("Fechado no warframe.market:", "Closed on warframe.market:"), done.join(", ")))
 }
 
 /// Player name and orders.
