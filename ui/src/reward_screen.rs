@@ -343,6 +343,21 @@ pub fn float_above(title: &str) -> Result<bool, Box<dyn std::error::Error>> {
     Err("janela da faixa não encontrada".into())
 }
 
+#[cfg(unix)]
+unsafe fn load(name: &str) -> Result<libloading::Library, libloading::Error> {
+    // SAFETY: loading Tesseract runs only its own initialisers.
+    unsafe { libloading::Library::new(name) }
+}
+
+/// From the app folder, with its other DLLs (Leptonica, libstdc++…) found there too.
+#[cfg(windows)]
+unsafe fn load(name: &str) -> Result<libloading::Library, libloading::Error> {
+    use libloading::os::windows::{Library, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR};
+    let path = crate::win::app_folder().map_or_else(|| name.into(), |folder| folder.join(name));
+    // SAFETY: loading Tesseract runs only its own initialisers.
+    unsafe { Library::load_with_flags(path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) }.map(Into::into)
+}
+
 /// Where Tesseract's language files are: the system default on Linux, the app folder on Windows.
 fn tessdata() -> Option<PathBuf> {
     #[cfg(windows)]
@@ -387,8 +402,9 @@ impl Ocr {
             // The installer puts it next to LinuxFrame.exe, which Windows searches first.
             #[cfg(windows)]
             let names = ["libtesseract-5.dll", "libtesseract-5.5.dll", "tesseract55.dll"];
-            let library = names.iter()
-                .find_map(|name| libloading::Library::new(name).ok()).ok_or("Tesseract não instalado")?;
+            let mut error = None;
+            let library = names.iter().find_map(|name| load(name).map_err(|failed| error = Some(failed)).ok())
+                .ok_or_else(|| format!("Tesseract não instalado ({})", error.map_or_else(String::new, |error| error.to_string())))?;
             let create: libloading::Symbol<unsafe extern "C" fn() -> *mut c_void> = library.get(b"TessBaseAPICreate")?;
             let init: libloading::Symbol<unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char) -> c_int> = library.get(b"TessBaseAPIInit3")?;
             let mode: unsafe extern "C" fn(*mut c_void, c_int) = *library.get(b"TessBaseAPISetPageSegMode")?;

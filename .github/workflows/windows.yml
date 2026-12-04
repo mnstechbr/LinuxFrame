@@ -17,7 +17,7 @@ jobs:
       - uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
-          install: mingw-w64-x86_64-tesseract-ocr
+          install: mingw-w64-x86_64-tesseract-ocr mingw-w64-x86_64-ntldd
 
       - name: Build linuxframe.exe
         working-directory: ui
@@ -36,7 +36,7 @@ jobs:
           echo "Tesseract: $tess"
           cp "$tess" app/
           # Every MinGW DLL Tesseract needs (Windows' own DLLs are left out).
-          ldd "$tess" | awk '/\/mingw64\// {print $3}' | sort -u | xargs -I{} cp {} app/
+          ntldd -R "$tess" | grep -i 'mingw64' | sed -E 's/.*=> (.*) \(0x.*/\1/' | tr -d '\r' | while read -r dll; do cp "$(cygpath -u "$dll")" app/; done
           for lang in eng por osd; do
             curl -fsSL -o app/tessdata/$lang.traineddata https://github.com/tesseract-ocr/tessdata/raw/4.1.0/$lang.traineddata
           done
