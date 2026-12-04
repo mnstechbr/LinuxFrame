@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.10
+Version:        0.1.11
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -45,6 +45,11 @@ desktop-file-install --dir=%{buildroot}%{_datadir}/applications local.LinuxFrame
 %{_datadir}/icons/hicolor/256x256/apps/linuxframe.png
 
 %changelog
+* Fri Dec 04 2026 mnstechbr - 0.1.11-1
+- Market: item cards with images, a trade-window preview and recent trades.
+- Market: trades confirmed in the game close the matching warframe.market order.
+- Dependencies: cookie updated to 0.18.3 (RUSTSEC-2026-0594).
+
 * Wed Dec 02 2026 mnstechbr - 0.1.10-1
 - Combos: the card only shows in a mission with a combo Warframe (not in the launcher or login).
 - Rewards: the matchmaking banner no longer opens the strip; card spacing is clamped.
