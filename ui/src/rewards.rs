@@ -247,6 +247,9 @@ fn short(component: &str, lang: Language) -> String {
         ("Neuroptics", _) => "Neuro".into(),
         ("Systems", Language::Pt) => "Sist".into(),
         ("Systems", Language::En) => "Sys".into(),
+        // Cut to 6 letters both would read "Braço".
+        ("Upper Limb", Language::Pt) => "BrSup".into(),
+        ("Lower Limb", Language::Pt) => "BrInf".into(),
         _ => profile::component_name(component, lang).chars().take(6).collect(),
     }
 }

@@ -620,10 +620,11 @@ pub fn closest<'a>(read: &str, candidates: &'a [Candidate]) -> Option<(&'a str, 
     let scored: Vec<(&Candidate, f32)> = candidates.iter().map(|candidate| (candidate, similarity(&candidate.text, &read))).collect();
     let (best, score) = scored.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1).then(a.0.text.len().cmp(&b.0.text.len())))?;
     // Another reward almost as close makes the read ambiguous, unless its name is just a shorter
-    // form of the best one ("Hydroid Prime Blueprint" inside "Hydroid Prime Chassis Blueprint").
+    // form of the best one ("Hydroid Prime Blueprint" inside "Hydroid Prime Chassis Blueprint",
+    // "Fang Prime Handle" inside "Sarofang Prime Handle").
     let words: Vec<&str> = best.text.split(' ').collect();
     let rival = scored.iter().any(|(other, other_score)| other.reward != best.reward && *other_score > score - AMBIGUOUS
-        && !other.text.split(' ').all(|word| words.contains(&word)));
+        && !other.text.split(' ').all(|word| words.contains(&word)) && !best.text.contains(other.text.as_str()));
     if rival {
         return None;
     }
@@ -796,6 +797,10 @@ mod tests {
         assert_eq!(closest("Nikana Prime B1ade", &parts).unwrap().0, "nikana prime blade");
         assert!(closest("Nikana Prime", &parts).is_none(), "the telling word is missing: unknown, not a guess");
         assert!(closest("rme Blueprint", &parts).is_none(), "neither Forma nor Gram is on the card");
+        let fangs = [Candidate::new("Fang Prime Handle", "fang prime handle"), Candidate::new("Sarofang Prime Handle", "sarofang prime handle"),
+            Candidate::new("Sarofang Prime Blade", "sarofang prime blade")];
+        assert_eq!(closest("Sarofang Prime Handle", &fangs).unwrap().0, "sarofang prime handle", "a name inside a longer one");
+        assert_eq!(closest("Fang Prime Handle", &fangs).unwrap().0, "fang prime handle");
     }
 }
 
