@@ -30,6 +30,7 @@ mod reward_screen;
 mod rewards;
 mod routes;
 mod stats;
+mod today;
 mod tray;
 mod wiki;
 mod trade;
@@ -104,6 +105,8 @@ struct Args {
     #[arg(long, hide = true)]
     farm: bool,
     #[arg(long, hide = true)]
+    today: bool,
+    #[arg(long, hide = true)]
     market: bool,
     /// Local history database (default: ~/.local/share/linuxframe/linuxframe.sqlite).
     #[arg(long, hide = true)]
@@ -160,6 +163,7 @@ struct Preview {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Page {
     Inventory,
+    Today,
     Farm,
     Statistics,
     Market,
@@ -203,6 +207,8 @@ struct LinuxFrame {
     pricing: pricing::Pricing,
     /// Statistics page contents, rebuilt when the inventory or a price changes.
     stats: Option<stats::Data>,
+    today: today::Data,
+    today_page: today::Page,
     farm: farm::Farm,
     farm_page: farm_view::FarmPage,
     assistant: overlay::Assistant,
@@ -210,6 +216,8 @@ struct LinuxFrame {
     /// The Warframe of the active loadout, from the inventory.
     /// Requests from the tray icon; `None` without a tray, and closing then quits.
     tray: Option<Arc<std::sync::atomic::AtomicU8>>,
+    /// The window is hidden in the tray.
+    in_tray: bool,
     /// The player chose to quit from the tray: the close is not turned into hiding.
     quitting: bool,
     /// Diagnostics: frame times (ms) since the last summary, when it was, and the last error logged.
@@ -312,16 +320,16 @@ impl LinuxFrame {
         let mut this = Self {
             theme: ThemeArt::load(&cc.egui_ctx)?,
             language,
-            page: if args.settings { Page::Settings } else if args.statistics { Page::Statistics } else if args.farm { Page::Farm } else if args.market { Page::Market } else { Page::Inventory },
+            page: if args.settings { Page::Settings } else if args.statistics { Page::Statistics } else if args.farm { Page::Farm } else if args.market { Page::Market } else if args.today { Page::Today } else { Page::Inventory },
             settings_error: false,
             items: Vec::new(), visible: Vec::new(), sections: vec![Counts::default(); Section::LIST.len()],
             section, filter: args.filter, search: String::new(), count: Counts::default(),
             focus: None, details_open: false, scroll_revision: 0, art: Art::new(&cc.egui_ctx, directory.clone()),
             file: args.inventory, modified: None, next_poll: Instant::now() + Duration::from_secs(2),
-            account_loaded: false, live: Arc::new(Mutex::new(Live::Off)), synced: None, history, pricing, stats: None,
+            account_loaded: false, live: Arc::new(Mutex::new(Live::Off)), synced: None, history, pricing, stats: None, today: today::Data::default(), today_page: today::Page::default(),
             farm: farm::Farm::new(&cc.egui_ctx, home_cache().join("drops"), true),
             farm_page: farm_view::FarmPage::with(prefs),
-            tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false, frames: Vec::new(), summary_at: Instant::now(), error_logged: None,
+            tray: (args.preview.is_none() && backdrop.is_none()).then(|| tray::start(&cc.egui_ctx, design::EMBLEM, language)).flatten(), quitting: false, in_tray: false, frames: Vec::new(), summary_at: Instant::now(), error_logged: None,
             assistant: overlay::Assistant::new(backdrop),
             combos: combos::Combos::new(combo_prefs),
             farm_priced: false, stock: Default::default(), unsure: Default::default(), recipes_covered: false, xp: Default::default(), currencies: Default::default(), error: None,
@@ -403,6 +411,7 @@ impl LinuxFrame {
         self.stock.clone_from(account.stock());
         self.xp.clone_from(&account.xp);
         self.synced = account.synced;
+        self.today = today::Data { progress: account.progress.clone(), foundry: account.foundry.clone(), rivens: account.rivens.clone() };
         match catalog::load(&account, self.language, self.catalog.as_deref().unwrap_or(catalog::BUILT_IN)) {
             Ok(items) => {
                 self.unsure = items.iter().filter(|item| item.status == Presence::Unknown)
@@ -509,6 +518,7 @@ impl LinuxFrame {
         ui.spacing_mut().item_spacing.y = 7.;
         for (page, label) in [
             (Page::Inventory, lang.text("Inventário", "Inventory")),
+            (Page::Today, lang.text("Hoje", "Today")),
             (Page::Farm, "Farm"),
             (Page::Statistics, lang.text("Estatísticas", "Statistics")),
             (Page::Market, lang.text("Mercado", "Market")),
@@ -539,6 +549,12 @@ impl LinuxFrame {
                 }
             } else if page == Page::Market {
                 currency_glyph(ui.painter(), icon, 7., Currency::Platinum);
+            } else if page == Page::Today {
+                // Clock: ring and two hands.
+                let p = ui.painter();
+                p.circle_stroke(icon, 7., Stroke::new(1.6_f32, color));
+                p.line_segment([icon, icon + vec2(0., -4.5)], Stroke::new(1.6_f32, color));
+                p.line_segment([icon, icon + vec2(3.5, 1.5)], Stroke::new(1.6_f32, color));
             } else {
                 for (y, x) in [(-5., -2.), (0., 3.), (5., -3.)] {
                     let row = icon + vec2(0., y);
@@ -588,6 +604,15 @@ impl LinuxFrame {
                 .filter_map(|item| Some((market_query(item)?.slug().to_owned(), item.image.clone()?))).collect();
         }
         market_view::show(ui, &mut self.market_page, account, &sellable, &self.market_images, &mut self.art, self.language);
+    }
+
+    fn today_page(&mut self, ui: &mut Ui) {
+        let (world, tables) = (self.farm.world(), self.farm.tables());
+        let view = today::View {
+            data: &self.today, world: world.as_deref(), tables: tables.as_deref(), items: &self.items,
+            stock: &self.stock, prices: &self.pricing.prices, synced: self.synced, lang: self.language, now: farm::now(),
+        };
+        today::show(ui, &mut self.today_page, &view);
     }
 
     fn farm_page(&mut self, ui: &mut Ui) {
@@ -825,11 +850,14 @@ impl LinuxFrame {
     }
 
     fn tick_snapshot(&mut self, ctx: &Context) {
-        ctx.request_repaint_after(Duration::from_secs(1));
+        // Hidden in the tray or minimized nothing shows the clocks: wake less often.
+        let hidden = ctx.input(|input| input.viewport().minimized == Some(true)) || self.in_tray;
+        let every = Duration::from_secs(if hidden { 5 } else { 1 });
+        ctx.request_repaint_after(every);
         if self.file.is_none() || Instant::now() < self.next_poll {
             return;
         }
-        self.next_poll = Instant::now() + Duration::from_secs(1);
+        self.next_poll = Instant::now() + every;
         let current = self.file.as_ref().and_then(|file| file.metadata().ok()?.modified().ok());
         if current.is_some() && current != self.modified {
             self.reload();
@@ -1217,7 +1245,7 @@ impl LinuxFrame {
         }
         if !preview.requested {
             let elapsed = preview.started.elapsed();
-            let farm_loading = self.page == Page::Farm && (self.farm.tables().is_none() || self.farm.world().is_none());
+            let farm_loading = matches!(self.page, Page::Farm | Page::Today) && (self.farm.tables().is_none() || self.farm.world().is_none());
             if (elapsed > Duration::from_millis(1400) && !farm_loading && !self.art.pending() && !self.market.pending() && !self.wiki.pending()) || elapsed > Duration::from_secs(10) {
                 preview.requested = true;
                 ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
@@ -1240,6 +1268,7 @@ impl LinuxFrame {
         let Some(request) = &self.tray else { return };
         match request.swap(tray::NONE, Ordering::Relaxed) {
             tray::SHOW => {
+                self.in_tray = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -1253,6 +1282,7 @@ impl LinuxFrame {
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
             crate::diag::event("janela", serde_json::json!({ "msg": "fechada para a bandeja" }));
         }
     }
@@ -1312,6 +1342,10 @@ impl LinuxFrame {
         }
         self.wiki.poll();
         self.tick_snapshot(ctx);
+        let now = farm::now();
+        if let Some(next) = today::alerts(&mut self.today_page, &self.today, self.farm.world().as_deref(), &self.items, self.language, now) {
+            ctx.request_repaint_after(Duration::from_secs((next - now).clamp(1, 3600) as u64));
+        }
         let lang = self.language;
         lang.install(ctx);
         let tables = self.farm.tables();
@@ -1358,7 +1392,7 @@ impl LinuxFrame {
             .frame(Frame::new().fill(RAIL).inner_margin(Margin::symmetric(8, 16)).stroke(Stroke::new(1.0_f32, LINE)))
             .show(ctx, |ui| self.sidebar(ui));
         if self.report.is_some() {
-            let page = match self.page { Page::Inventory => "Inventário", Page::Farm => "Farm", Page::Statistics => "Estatísticas", Page::Market => "Mercado", Page::Settings => "Configurações" };
+            let page = match self.page { Page::Inventory => "Inventário", Page::Today => "Hoje", Page::Farm => "Farm", Page::Statistics => "Estatísticas", Page::Market => "Mercado", Page::Settings => "Configurações" };
             let environment = feedback::environment(page, self.error.as_deref());
             feedback::dialog(ctx, &mut self.report, &environment, self.language);
         }
@@ -1382,6 +1416,7 @@ impl LinuxFrame {
                     }
                 }
                 Page::Farm => self.farm_page(ui),
+                Page::Today => self.today_page(ui),
                 Page::Market => self.market_page(ui),
                 Page::Settings => { egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| self.settings(ui)); }
             });

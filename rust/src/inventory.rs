@@ -77,6 +77,25 @@ pub struct Export {
     /// The Warframe of the active loadout (its ItemType), when the document has the loadouts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warframe_atual: Option<String>,
+    /// Account progress shown beside the items (syndicates, daily standing, Nightwave, rank).
+    #[serde(default)]
+    pub progresso: Progress,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Progress {
+    /// Mastery rank (`PlayerLevel`).
+    #[serde(default)]
+    pub maestria: u64,
+    /// (syndicate tag, standing, rank title) for every syndicate the account has met.
+    #[serde(default)]
+    pub sindicatos: Vec<(String, i64, i64)>,
+    /// Standing still allowed today, by inventory field (`DailyAffiliation`, `DailyAffiliationCetus`…).
+    #[serde(default)]
+    pub reputacao_diaria: BTreeMap<String, i64>,
+    /// World-state ids of the Nightwave challenges already done (`SeasonChallengeHistory`).
+    #[serde(default)]
+    pub nightwave_feitas: Vec<String>,
 }
 
 impl Export {
@@ -128,6 +147,22 @@ impl Snapshot {
             .get("ItemType")?.as_str().map(str::to_owned)
     }
 
+    fn progress(&self) -> Progress {
+        let list = |field: &str| self.fields.get(field).and_then(Value::as_array).into_iter().flatten();
+        Progress {
+            maestria: self.fields.get("PlayerLevel").and_then(Value::as_u64).unwrap_or(0),
+            sindicatos: list("Affiliations").filter_map(|row| Some((
+                row.get("Tag")?.as_str().filter(|tag| valid_field(tag))?.to_owned(),
+                row.get("Standing").and_then(Value::as_i64).unwrap_or(0),
+                row.get("Title").and_then(Value::as_i64).unwrap_or(0),
+            ))).collect(),
+            reputacao_diaria: self.fields.iter()
+                .filter(|(field, _)| field.starts_with("DailyAffiliation") && valid_field(field))
+                .filter_map(|(field, value)| Some((field.clone(), value.as_i64()?))).collect(),
+            nightwave_feitas: list("SeasonChallengeHistory").filter_map(|row| oid(row.get("id")?)).collect(),
+        }
+    }
+
     pub fn account_reference(&self) -> Value {
         self.fields["Created"].clone()
     }
@@ -148,6 +183,7 @@ impl Snapshot {
                 .filter_map(|field| Some((field.to_owned(), self.fields.get(field)?.as_u64()?)))
                 .collect(),
             warframe_atual: self.active_suit(),
+            progresso: self.progress(),
         };
         collect(&self.fields, "", &mut export);
         if !export.pendencias.is_empty() {
@@ -224,6 +260,17 @@ fn normalize(category: &str, entry: &Value) -> Option<Entry> {
         if let Some(rank) = parsed.as_ref().unwrap_or(fingerprint).get("lvl").filter(|value| is_integer(value)) {
             attributes.insert("Rank".into(), rank.clone());
         }
+        // Rivens: the weapon they roll for and how many times they were rerolled.
+        if let Some(weapon) = parsed.as_ref().unwrap_or(fingerprint).get("compat").and_then(Value::as_str).filter(|path| valid_path(path)) {
+            attributes.insert("Arma".into(), Value::String(weapon.to_owned()));
+        }
+        if let Some(rerolls) = parsed.as_ref().unwrap_or(fingerprint).get("rerolls").filter(|value| is_integer(value)) {
+            attributes.insert("Rerolagens".into(), rerolls.clone());
+        }
+    }
+    // Foundry: when the build is ready, in Unix seconds.
+    if let Some(ready) = entry.get("CompletionDate").and_then(|date| date["$date"]["$numberLong"].as_str()?.parse::<i64>().ok()) {
+        attributes.insert("Pronto".into(), Value::from(ready / 1000));
     }
     Some(Entry { item, quantidade: quantity, instancia: instance, atributos: attributes })
 }

@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           linuxframe
-Version:        0.1.12
+Version:        0.1.13
 Release:        1%{?dist}
 Summary:        Warframe companion for Linux: inventory, farm, market and relic rewards
 License:        GPL-3.0-or-later
@@ -45,6 +45,16 @@ desktop-file-install --dir=%{buildroot}%{_datadir}/applications local.LinuxFrame
 %{_datadir}/icons/hicolor/256x256/apps/linuxframe.png
 
 %changelog
+* Wed Dec 09 2026 mnstechbr - 0.1.13-1
+- New Hoje (Today) page: Foundry with a notice when ready, daily syndicate standing,
+  Nightwave done and left, relic plan (platinum, ducats, refine to Radiant), ducats for
+  Baro with a notice when he arrives, and market prices of the account's rivens.
+- Reward strip: larger, higher contrast text, parts never cut, and a "Melhor escolha"
+  badge with the reason (missing part, more platinum or more ducats).
+- Rewards: a name that contains a shorter one (Sarofang/Fang) is read correctly.
+- Combos follow the player's own avatar; Equinox, Ivara and Wisp get a key card.
+- Idle: the app wakes less often while hidden in the tray.
+
 * Fri Dec 04 2026 mnstechbr - 0.1.12-1
 - Settings: "Atualizar agora" downloads the new version, installs it and reopens the app.
 - Windows: first version, built by GitHub with Tesseract included.

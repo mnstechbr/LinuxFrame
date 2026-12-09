@@ -26,6 +26,9 @@ enum Kind {
     Sequence,
     /// Keys held, in any order (Lavos: two elements in the vial).
     Hold,
+    /// A reminder of what each key does; the game's state (form, arrow) is not tracked since the
+    /// app cannot know where it starts.
+    Info,
 }
 
 pub struct Frame {
@@ -51,8 +54,25 @@ pub const FRAMES: &[Frame] = &[
         ("34", "Radiation · confunde", "Radiation · confuses"),
         ("12", "Viral · mais dano na vida", "Viral · more health damage"),
     ] },
+    Frame { folder: "YinYang", name: "EQUINOX", kind: Kind::Info, rows: &[
+        ("1", "troca Dia / Noite", "switches Day / Night"),
+        ("2", "Noite dorme · Dia enfurece", "Night sleep · Day rage"),
+        ("3", "Noite protege · Dia fortalece", "Night shields · Day empowers"),
+        ("4", "Noite cura · Dia mutila", "Night heals · Day maims"),
+    ] },
+    Frame { folder: "Ranger", name: "IVARA", kind: Kind::Info, rows: &[
+        ("1", "toque atira · segurar troca", "tap shoots · hold cycles"),
+        ("1", "Nuvem · Corda · Ruído · Sono", "Cloak · Dashwire · Noise · Sleep"),
+        ("3", "Espreita: invisível, rouba", "Prowl: invisible, steals"),
+    ] },
+    Frame { folder: "Wisp", name: "WISP", kind: Kind::Info, rows: &[
+        ("1", "segurar troca o reservatório", "hold cycles the reservoir"),
+        ("1", "Vida · Pressa · Choque", "Vitality · Haste · Shock"),
+        ("3", "Breach Surge: cega e cria cópias", "Breach Surge: blinds, spawns copies"),
+    ] },
 ];
 
+#[cfg(test)]
 fn frame_of(path: &str) -> Option<&'static Frame> {
     let folder = path.strip_prefix("/Lotus/Powersuits/")?.split('/').next()?;
     FRAMES.iter().find(|frame| frame.folder == folder)
@@ -324,12 +344,13 @@ fn card(painter: &egui::Painter, origin: egui::Pos2, frame: &Frame, pressed: &[u
     let rect = Rect::from_min_size(origin, painter.clip_rect().size());
     painter.rect_filled(rect, 6. * k, Color32::from_rgba_unmultiplied(17, 10, 33, 150));
     painter.rect_stroke(rect, 6. * k, Stroke::new(1_f32, Color32::from_rgba_unmultiplied(81, 55, 110, 160)), egui::StrokeKind::Inside);
-    painter.text(origin + vec2(PAD, 6.) * k, egui::Align2::LEFT_TOP, format!("{} COMBOS", frame.name), design::pixel(12. * k), design::TEAL);
+    painter.text(origin + vec2(PAD, 6.) * k, egui::Align2::LEFT_TOP, format!("{} {}", frame.name, if frame.kind == Kind::Info { lang.text("TECLAS", "KEYS") } else { "COMBOS" }), design::pixel(12. * k), design::TEAL);
     for (index, (keys, ..)) in frame.rows.iter().enumerate() {
         let keys: Vec<u8> = keys.bytes().map(|byte| byte - b'0').collect();
         let matches = match frame.kind {
             Kind::Sequence => keys.starts_with(pressed),
             Kind::Hold => pressed.iter().all(|key| keys.contains(key)),
+            Kind::Info => true,
         };
         let faded = !pressed.is_empty() && !matches;
         let top = origin.y + (TOP + index as f32 * ROW) * k;
@@ -342,8 +363,9 @@ fn card(painter: &egui::Painter, origin: egui::Pos2, frame: &Frame, pressed: &[u
             let done = matches && match frame.kind {
                 Kind::Sequence => position < pressed.len(),
                 Kind::Hold => pressed.contains(key),
+                Kind::Info => false,
             };
-            let next = matches && !pressed.is_empty() && !done && (frame.kind == Kind::Hold || position == pressed.len());
+            let next = matches && !pressed.is_empty() && !done && frame.kind != Kind::Info && (frame.kind == Kind::Hold || position == pressed.len());
             let cap = Rect::from_min_size(pos2(x, top), vec2(CAP, CAP) * k);
             let fill = if done { Color32::from_rgba_unmultiplied(82, 45, 115, 230) } else { Color32::from_rgba_unmultiplied(40, 25, 64, 200) };
             painter.rect_filled(cap, 3. * k, fill);
@@ -477,11 +499,13 @@ mod tests {
     fn finds_warframes_in_paths_and_log() {
         assert_eq!(frame_of("/Lotus/Powersuits/Alchemist/LavosPrime").map(|frame| frame.name), Some("LAVOS"));
         assert!(frame_of("/Lotus/Powersuits/Rhino/Rhino").is_none());
+        assert_eq!(frame_of("/Lotus/Powersuits/YinYang/EquinoxPrime").map(|frame| frame.name), Some("EQUINOX"));
         // EE.log of 2026-12-09: Dante in the orbiter, squadmates' Rhino and Gyre in the mission.
         let own = |line: &str| loaded_in_log(line).map(|frame| frame.map(|frame| frame.name));
         assert_eq!(own("26.606 Game [Info]: TennoShipDisplayAvatar13 - changing anim controller to PagemasterAnimController"), Some(Some("DANTE")));
         assert_eq!(own("233.988 Game [Info]: TennoAvatarArsenal44 - changing anim controller to PagemasterAnimController"), Some(Some("DANTE")));
         assert_eq!(own("235.589 Game [Info]: TennoShipAvatar24 - changing anim controller to AlchemistAnimController"), Some(Some("LAVOS")));
+        assert_eq!(own("12.0 Game [Info]: TennoShipAvatar3 - changing anim controller to RangerAnimController"), Some(Some("IVARA")));
         assert_eq!(own("235.589 Game [Info]: TennoShipAvatar24 - changing anim controller to RhinoAnimController"), Some(None));
         assert_eq!(own("80.327 Game [Info]: TennoAvatar1931 - changing anim controller to GyreAnimController"), None, "a squadmate");
         assert_eq!(own("442.353 Game [Info]: TennoDioramaAvatar57 - changing anim controller to RhinoAnimController"), None);

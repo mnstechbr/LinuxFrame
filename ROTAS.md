@@ -24,7 +24,7 @@ O jogador escolhe **qualquer item do jogo**: uma peça, um recurso (ex.: Plastí
 
 ### Coleta registrada
 
-O gravador em segundo plano (`linuxframe --record`, serviço `linuxframe-coletor`) grava cada sincronização no histórico SQLite, mesmo com o app fechado. Cada sincronização é o fim de uma missão (ou relé, compra) e guarda a variação de todos os itens e das moedas. Isso alimenta as estatísticas e calibra as rotas: taxa real de cada recurso, duração real das missões e o que cada sessão rendeu.
+Enquanto o app está aberto, o coletor grava cada sincronização no histórico SQLite. Com o app fechado nada roda, e as missões feitas nesse tempo aparecem juntas na primeira sincronização seguinte. Cada sincronização é o fim de uma missão (ou relé, compra) e guarda a variação de todos os itens e das moedas. Isso alimenta as estatísticas e calibra as rotas: taxa real de cada recurso, duração real das missões e o que cada sessão rendeu.
 
 ## Perguntas que uma rota responde
 

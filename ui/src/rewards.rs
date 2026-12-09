@@ -210,17 +210,46 @@ pub fn set_sales(stock: &HashMap<String, u64>, prices: &HashMap<String, Price>) 
     sales
 }
 
+/// A reward's name in the interface language: the market's Portuguese, or the English title-cased.
+pub fn display(english: &str, lang: Language) -> String {
+    portuguese(&farm::normalize(english).0).filter(|_| lang == Language::Pt).map(str::to_owned)
+        .unwrap_or_else(|| english.split(' ').map(|word| {
+            let mut letters = word.chars();
+            letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
+        }).collect::<Vec<_>>().join(" "))
+}
+
+/// Platinum (cached sell price) and ducats of one relic reward, by its normalized English name.
+pub fn reward_value(key: &str, prices: &HashMap<String, Price>, tables: &Tables) -> (Option<f64>, u32) {
+    (if key.starts_with("forma") { Some(0.) } else { price(listing(key, false), prices) }, ducats(key, tables))
+}
+
+/// Prime parts the player can give to Baro: copies beyond what an unbuilt set still needs.
+/// (name key, spare copies, platinum, ducats).
+pub fn spare_parts(stock: &HashMap<String, u64>, prices: &HashMap<String, Price>, tables: &Tables) -> Vec<(String, u64, Option<f64>, u32)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut keys: Vec<&String> = tables.relics().flat_map(|(_, cards)| cards.iter().map(|(card, _)| card)).collect();
+    keys.sort();
+    keys.into_iter().filter(|key| !key.starts_with("forma")).filter_map(|key| {
+        let part = index().get(key)?;
+        if !seen.insert(part.id.clone()) {
+            return None;
+        }
+        let owned = stock.get(&part.id).copied().unwrap_or_default();
+        let built = part.set.as_ref().is_some_and(|set| stock.get(&set.id).is_some_and(|amount| *amount > 0));
+        let spare = if built { owned } else { owned.saturating_sub(part.count) };
+        let (platinum, ducats) = reward_value(key, prices, tables);
+        (spare > 0 && ducats > 0).then(|| (key.clone(), spare, platinum, ducats))
+    }).collect()
+}
+
 /// Builds the card for one reward name read from the screen.
 pub fn card(english: &str, context: &Context) -> Card {
     let key = farm::normalize(english).0;
     let part = index().get(&key);
     let lang = context.lang;
     let owned_of = |id: &str| context.stock.get(id).copied().or_else(|| (context.loaded && (context.covered)(id)).then_some(0));
-    let name = portuguese(&key).filter(|_| lang == Language::Pt).map(str::to_owned)
-        .unwrap_or_else(|| english.split(' ').map(|word| {
-            let mut letters = word.chars();
-            letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
-        }).collect::<Vec<_>>().join(" "));
+    let name = display(english, lang);
     let known = context.tables.is_some_and(|tables| tables.relics().any(|(_, cards)| cards.iter().any(|(card, _)| *card == key)));
     let vaulted = context.tables.is_some_and(|tables| known && !tables.relics()
         .any(|(relic, cards)| cards.iter().any(|(card, _)| *card == key) && tables.relic_minutes(relic).is_some()));
@@ -260,7 +289,7 @@ fn missing(card: &Card) -> bool {
 }
 
 pub const CARD_WIDTH: f32 = 168.;
-pub const CARD_HEIGHT: f32 = 172.;
+pub const CARD_HEIGHT: f32 = 184.;
 pub const GAP: f32 = 8.;
 
 /// Draws one card under each game card: `centers` are the x of the game's cards in `ui`, in the
@@ -307,15 +336,59 @@ fn icon(p: &egui::Painter, texture: Option<&egui::TextureHandle>, center: egui::
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Why {
+    /// A part of a set the player has not built.
+    Missing,
+    Platinum,
+    Ducats,
+}
+
+/// The card worth taking and why: a part the player still needs (the dearest one), else the best
+/// of platinum or ducats (10 ducats count as 1 platinum, Baro's usual rate). None on a tie.
+pub fn best(cards: &[Card]) -> Option<(usize, Why)> {
+    let known: Vec<(usize, &Card)> = cards.iter().enumerate().filter(|(_, card)| card.known).collect();
+    if known.len() < 2 {
+        return None;
+    }
+    let platinum = |card: &Card| card.platinum.unwrap_or(0.);
+    let needed: Vec<_> = known.iter().filter(|(_, card)| missing(card)).collect();
+    if let [(index, _)] = needed.as_slice() {
+        return Some((*index, Why::Missing));
+    }
+    let pool: Vec<(usize, &Card)> = if needed.is_empty() { known.clone() } else { needed.into_iter().copied().collect() };
+    let score = |card: &Card| platinum(card).max(card.ducats as f64 / 10.);
+    let mut ranked = pool.clone();
+    ranked.sort_by(|a, b| score(b.1).total_cmp(&score(a.1)));
+    let (index, top) = ranked[0];
+    if score(top) <= 0. || score(top) - score(ranked[1].1) < 1. {
+        return None;
+    }
+    let why = if pool.len() < known.len() { Why::Missing } else if platinum(top) >= top.ducats as f64 / 10. { Why::Platinum } else { Why::Ducats };
+    Some((index, why))
+}
+
 pub fn strip(ui: &mut Ui, cards: &[Card], centers: &[f32], lang: Language, k: f32) {
     let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), (CARD_HEIGHT + 22.) * k), Sense::hover());
-    for (card, center) in cards.iter().zip(centers) {
+    let best = best(cards);
+    for (index, (card, center)) in cards.iter().zip(centers).enumerate() {
         let rect = Rect::from_min_size(pos2(center - CARD_WIDTH * k / 2., outer.top() + 22. * k), vec2(CARD_WIDTH, CARD_HEIGHT) * k);
-        draw_card(ui, rect, card, lang, k);
+        let why = best.filter(|(chosen, _)| *chosen == index).map(|(_, why)| why);
+        draw_card(ui, rect, card, lang, k, why);
     }
 }
 
-fn draw_card(ui: &Ui, rect: Rect, card: &Card, lang: Language, k: f32) {
+/// Text that shrinks to fit `width` instead of spilling out of its box.
+fn fit(p: &egui::Painter, center: egui::Pos2, text: &str, size: f32, width: f32, color: Color32, monospace: bool) {
+    let font = |size: f32| if monospace { FontId::monospace(size) } else { FontId::proportional(size) };
+    let natural = p.layout_no_wrap(text.to_owned(), font(size), color).size().x;
+    let size = if natural > width { size * width / natural } else { size };
+    p.text(center, Align2::CENTER_CENTER, text, font(size), color);
+}
+
+const PLATE: Color32 = Color32::from_rgba_premultiplied(8, 5, 15, 225);
+
+fn draw_card(ui: &Ui, rect: Rect, card: &Card, lang: Language, k: f32, why: Option<Why>) {
     let p = ui.painter();
     let font = |size: f32| FontId::proportional(size * k);
     let fill = Color32::from_rgb(17, 10, 33);
@@ -325,66 +398,90 @@ fn draw_card(ui: &Ui, rect: Rect, card: &Card, lang: Language, k: f32) {
     if let Some(scene) = art.get(rarity(card.ducats)) {
         let uv = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
         p.add(egui::epaint::RectShape::filled(rect.shrink(k), 7, Color32::WHITE).with_texture(scene.id(), uv));
-        p.rect_stroke(rect, 8, Stroke::new(1_f32, LINE), egui::StrokeKind::Inside);
+        // Darkens the scene so the text keeps its contrast on the bright rarities.
+        p.rect_filled(rect.shrink(k), 7, Color32::from_rgba_premultiplied(6, 3, 12, 120));
+    }
+    let edge = if why.is_some() { Stroke::new(2.5 * k, AMBER) } else { Stroke::new(1_f32, LINE) };
+    p.rect_stroke(rect, 8, edge, egui::StrokeKind::Inside);
+    if let Some(why) = why {
+        let reason = match why {
+            Why::Missing => lang.text("falta para você", "you need it"),
+            Why::Platinum => lang.text("mais platina", "most platinum"),
+            Why::Ducats => lang.text("mais ducados", "most ducats"),
+        };
+        let badge = Rect::from_min_size(pos2(rect.left(), rect.top() - 21. * k), vec2(rect.width(), 19. * k));
+        p.rect_filled(badge, 5, AMBER);
+        fit(p, badge.center(), &format!("{} · {reason}", lang.text("Melhor escolha", "Best pick")), 13. * k, badge.width() - 8. * k, Color32::from_rgb(28, 14, 6), false);
     }
     let x = rect.center().x;
-    let mut y = rect.top() + 10. * k;
-    // Name, up to two lines.
-    let mut job = egui::text::LayoutJob::simple(card.name.clone(), font(13.), INK, (CARD_WIDTH - 16.) * k);
-    job.halign = egui::Align::Center;
-    let galley = p.layout_job(job);
+    let inner = (CARD_WIDTH - 12.) * k;
+    let mut y = rect.top() + 6. * k;
+    // Name, up to two lines, on a plate.
+    // Long names shrink until they fit two lines.
+    let layout = |size: f32| {
+        let mut job = egui::text::LayoutJob::simple(card.name.clone(), font(size), INK, inner - 8. * k);
+        job.halign = egui::Align::Center;
+        p.layout_job(job)
+    };
+    let mut size = 15.;
+    let mut galley = layout(size);
+    while galley.rows.len() > 2 && size > 11. {
+        size -= 0.5;
+        galley = layout(size);
+    }
     let rows = galley.rows.len().min(2) as f32;
-    p.galley(pos2(x, y), galley, INK);
-    y += (rows * 16. + 8.) * k;
+    let plate = Rect::from_min_size(pos2(rect.left() + 6. * k, y), vec2(inner, rows * galley.rows[0].height() + 6. * k));
+    p.rect_filled(plate, 5, PLATE);
+    p.galley(pos2(x, y + 3. * k), galley, INK);
+    y = plate.bottom() + 4. * k;
     if !card.known {
-        p.text(pos2(x, y + 8. * k), Align2::CENTER_CENTER, lang.text("Não reconhecido", "Not recognized"), font(12.), AMBER);
+        p.text(pos2(x, y + 12. * k), Align2::CENTER_CENTER, lang.text("Não reconhecido", "Not recognized"), font(14.), AMBER);
         return;
     }
     // Platinum and ducats, the two numbers that decide.
+    let row = Rect::from_min_size(pos2(rect.left() + 6. * k, y), vec2(inner, 28. * k));
+    p.rect_filled(row, 5, PLATE);
     let platinum = card.platinum.filter(|value| *value > 0.).map_or_else(|| "—".to_owned(), |value| value.round().to_string());
-    icon(p, art.get(4), pos2(rect.left() + 18. * k, y + 10. * k), 9. * k);
-    p.text(pos2(rect.left() + 30. * k, y + 10. * k), Align2::LEFT_CENTER, platinum, mono(20. * k), TEAL);
+    icon(p, art.get(4), pos2(row.left() + 13. * k, row.center().y), 9. * k);
+    p.text(pos2(row.left() + 26. * k, row.center().y), Align2::LEFT_CENTER, platinum, mono(22. * k), TEAL);
     let ducats = if card.ducats > 0 { card.ducats.to_string() } else { "—".to_owned() };
-    icon(p, art.get(5), pos2(rect.right() - 18. * k, y + 10. * k), 9. * k);
-    p.text(pos2(rect.right() - 30. * k, y + 10. * k), Align2::RIGHT_CENTER, ducats, mono(20. * k), AMBER);
+    icon(p, art.get(5), pos2(row.right() - 13. * k, row.center().y), 9. * k);
+    p.text(pos2(row.right() - 26. * k, row.center().y), Align2::RIGHT_CENTER, ducats, mono(22. * k), AMBER);
     if card.vaulted {
-        p.text(pos2(x, y + 10. * k), Align2::CENTER_CENTER, lang.text("cofre", "vault"), font(11.), MUTED);
+        p.text(row.center(), Align2::CENTER_CENTER, lang.text("cofre", "vault"), font(12.), MUTED);
     }
-    y += 26. * k;
+    y = row.bottom() + 4. * k;
     // Account state.
-    let (state, color) = match (card.built, missing(card)) {
-        (Some(true), _) => (lang.text("Já montado", "Built"), MUTED),
-        (_, true) => (lang.text("Falta para você", "You need it"), TEAL),
-        (Some(false), false) => (lang.text("Não montado", "Not built"), MUTED),
-        (None, _) => ("", MUTED),
+    let line = match (card.built, missing(card), card.owned) {
+        (_, _, None) => (lang.text("Posse desconhecida", "Ownership unknown").to_owned(), MUTED),
+        (Some(true), _, Some(0)) => (lang.text("Já montado", "Built").to_owned(), MUTED),
+        (Some(true), _, Some(owned)) => (format!("{} · {} {owned}", lang.text("Já montado", "Built"), lang.text("sobra", "spare")), MUTED),
+        (_, true, Some(owned)) => (format!("{} · {owned}/{}", lang.text("Falta para você", "You need it"), card.needed), TEAL),
+        (Some(false), false, Some(owned)) => (format!("{} · {owned}/{}", lang.text("Já tem a peça", "You have it"), card.needed), MUTED),
+        (None, _, Some(owned)) => (format!("{} {owned}", lang.text("Você tem", "You have")), MUTED),
     };
-    let line = match (card.owned, state.is_empty()) {
-        (None, _) => lang.text("Posse desconhecida", "Ownership unknown").to_owned(),
-        (Some(owned), true) => format!("{} {owned}", lang.text("Você tem", "You have")),
-        (Some(owned), false) => format!("{state} · {owned}/{}", card.needed),
-    };
-    let chip = Rect::from_center_size(pos2(x, y + 9. * k), vec2(CARD_WIDTH - 16., 20.) * k);
-    p.rect_filled(chip, 5, Color32::from_rgba_unmultiplied(48, 30, 72, 220));
-    p.text(chip.center(), Align2::CENTER_CENTER, line, font(12.), color);
-    y += 28. * k;
+    let chip = Rect::from_min_size(pos2(rect.left() + 6. * k, y), vec2(inner, 22. * k));
+    p.rect_filled(chip, 5, Color32::from_rgba_premultiplied(40, 24, 62, 235));
+    fit(p, chip.center(), &line.0, 13.5 * k, inner - 8. * k, line.1, false);
+    y = chip.bottom() + 5. * k;
     // The set: each part with how many the player has.
     if !card.parts.is_empty() {
-        let width = (CARD_WIDTH - 16.) * k / card.parts.len() as f32;
+        let width = inner / card.parts.len() as f32;
         for (index, (part, owned, needed)) in card.parts.iter().enumerate() {
-            let center = pos2(rect.left() + 8. * k + width * (index as f32 + 0.5), y + 14. * k);
             let done = owned.is_some_and(|owned| owned >= *needed);
-            let cell = Rect::from_center_size(center, vec2(width - 4. * k, 30. * k));
-            p.rect_filled(cell, 4, Color32::from_rgba_unmultiplied(10, 6, 18, 190));
+            let cell = Rect::from_min_size(pos2(rect.left() + 6. * k + width * index as f32, y), vec2(width, 36. * k)).shrink2(vec2(1.5 * k, 0.));
+            p.rect_filled(cell, 4, PLATE);
             p.rect_stroke(cell, 4, Stroke::new(k, if done { TEAL } else { LINE }), egui::StrokeKind::Inside);
-            p.text(center - vec2(0., 6. * k), Align2::CENTER_CENTER, part, font(10.), MUTED);
-            p.text(center + vec2(0., 7. * k), Align2::CENTER_CENTER, owned.map_or_else(|| "—".to_owned(), |owned| owned.to_string()), mono(12. * k), if done { TEAL } else { INK });
+            fit(p, cell.center() - vec2(0., 8. * k), part, 12. * k, cell.width() - 4. * k, MUTED, false);
+            let count = owned.map_or_else(|| "—".to_owned(), |owned| owned.to_string());
+            p.text(cell.center() + vec2(0., 8. * k), Align2::CENTER_CENTER, count, mono(14. * k), if done { TEAL } else { INK });
         }
-        y += 36. * k;
+        y += 40. * k;
         if let Some(set) = card.set_platinum {
-            let plate = Rect::from_center_size(pos2(x, y + 6. * k), vec2(CARD_WIDTH - 60., 16.) * k);
-            p.rect_filled(plate, 4, Color32::from_rgba_unmultiplied(10, 6, 18, 190));
-            let text = p.text(plate.center() - vec2(6. * k, 0.), Align2::CENTER_CENTER, format!("{} {}", lang.text("Conjunto", "Set"), set.round()), font(12.), INK);
-            icon(p, art.get(4), pos2(text.right() + 9. * k, plate.center().y), 6. * k);
+            let plate = Rect::from_center_size(pos2(x, y + 10. * k), vec2(CARD_WIDTH - 50., 20.) * k);
+            p.rect_filled(plate, 4, PLATE);
+            let text = p.text(plate.center() - vec2(7. * k, 0.), Align2::CENTER_CENTER, format!("{} {}", lang.text("Conjunto", "Set"), set.round()), font(13.5), INK);
+            icon(p, art.get(4), pos2(text.right() + 10. * k, plate.center().y), 7. * k);
         }
     }
 }
@@ -407,6 +504,21 @@ mod tests {
         let sales = set_sales(&stock, &prices);
         assert_eq!(sales, vec![SetSale { title: "Ash Prime".into(), copies: 2, set_price: 50., parts_price: 43. }]);
         assert!(set_sales(&HashMap::new(), &prices).is_empty());
+    }
+
+    #[test]
+    fn best_pick_prefers_a_needed_part_then_value() {
+        let mut cards = vec![card("Forma", 0., 0, 3, true), card("Cabo", 15., 15, 0, false), card("Neuro", 5., 45, 0, true)];
+        assert_eq!(best(&cards), Some((1, Why::Missing)));
+        cards[1].owned = Some(1);
+        assert_eq!(best(&cards), Some((1, Why::Platinum)));
+        cards[1].platinum = Some(2.);
+        assert_eq!(best(&cards), Some((2, Why::Platinum)));
+        cards[2].platinum = Some(1.);
+        assert_eq!(best(&cards), Some((2, Why::Ducats)));
+        cards[1].ducats = 45;
+        assert_eq!(best(&cards), None, "a tie has no pick");
+        assert_eq!(best(&cards[..1]), None);
     }
 
     #[test]

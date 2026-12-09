@@ -139,3 +139,15 @@ pub fn show_running(_pid: u32) -> bool {
         SetForegroundWindow(window) != 0
     }
 }
+
+/// Desktop notification, shown while the app is open (it is never sent with the app closed).
+#[cfg(unix)]
+pub fn notify(title: &str, body: &str) {
+    let _ = std::process::Command::new("notify-send").args(["-a", "LinuxFrame", "-i", "linuxframe", title, body])
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()
+        .map(|mut child| std::thread::spawn(move || child.wait()));
+}
+
+/// shortcut: no toast on Windows yet, the notice only shows on the Today page; add one via the tray icon when asked.
+#[cfg(windows)]
+pub fn notify(_title: &str, _body: &str) {}

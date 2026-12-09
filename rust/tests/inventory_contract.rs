@@ -85,3 +85,22 @@ fn compares_legacy_and_grouped_formats_and_rejects_incomplete_coverage() {
     save(&new, &grouped);
     assert!(read_totals(&new).is_err());
 }
+
+#[test]
+fn exports_progress_foundry_times_and_riven_weapons() {
+    let mut document = fixture("000000010000000000000001", 5);
+    document["Affiliations"] = json!([{"Tag": "CetusSyndicate", "Standing": 1200, "Title": 2}]);
+    document["DailyAffiliation"] = json!(21000);
+    document["DailyAffiliationCetus"] = json!(400);
+    document["SeasonChallengeHistory"] = json!([{"challenge": "/Lotus/Types/Challenges/Seasons/Daily/SeasonDailyBulletJump", "id": "001900180000000000000246"}]);
+    document["PendingRecipes"] = json!([{"ItemType": "/Lotus/Types/Recipes/WarframeRecipes/RhinoHelmetBlueprint",
+        "CompletionDate": {"$date": {"$numberLong": "1797000000000"}}, "ItemId": {"$oid": "000000000000000000000009"}}]);
+    document["Upgrades"] = json!([{"ItemType": "/Lotus/Upgrades/Mods/Randomized/LotusRifleRandomModRare", "ItemId": {"$oid": "00000000000000000000000a"},
+        "UpgradeFingerprint": "{\"compat\":\"/Lotus/Weapons/Tenno/Rifle/Soma\",\"lvl\":8,\"rerolls\":3,\"buffs\":[]}"}]);
+    let snapshot = Snapshot::parse(&serde_json::to_vec(&document).unwrap()).unwrap();
+    let export = serde_json::to_value(snapshot.export("teste")).unwrap();
+    assert_eq!(export["progresso"], json!({"maestria": 10, "sindicatos": [["CetusSyndicate", 1200, 2]],
+        "reputacao_diaria": {"DailyAffiliation": 21000, "DailyAffiliationCetus": 400}, "nightwave_feitas": ["001900180000000000000246"]}));
+    assert_eq!(export["categorias"]["PendingRecipes"][0]["atributos"]["Pronto"], 1797000000);
+    assert_eq!(export["categorias"]["Upgrades"][0]["atributos"], json!({"Arma": "/Lotus/Weapons/Tenno/Rifle/Soma", "Rank": 8, "Rerolagens": 3}));
+}

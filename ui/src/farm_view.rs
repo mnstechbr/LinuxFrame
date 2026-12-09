@@ -498,7 +498,7 @@ fn mission_step(mode: &str, rotation: Option<char>, lang: Language) -> String {
 }
 
 /// Relic copies the account owns, per refinement, matched by tier and code in the item name.
-fn owned_relics(items: &[Item], relic: &str) -> [u64; 4] {
+pub(crate) fn owned_relics(items: &[Item], relic: &str) -> [u64; 4] {
     let mut owned = [0; 4];
     let parts: Vec<String> = relic.split_whitespace().map(search_key).collect();
     for item in items.iter().filter(|item| item.section == Section::Relics) {

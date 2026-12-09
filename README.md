@@ -1,8 +1,8 @@
 # LinuxFrame
 
-Companheiro do Warframe para Linux (Steam + Proton): inventário, rotas de farm, estatísticas, ofertas no warframe.market e o valor de cada recompensa de relíquia na tela de escolha da fissura.
+Companheiro do Warframe para Linux (Steam + Proton): inventário, resumo do dia (Fundição, sindicatos, Nightwave, relíquias, Baro, rivens), rotas de farm, estatísticas, ofertas no warframe.market e o valor de cada recompensa de relíquia na tela de escolha da fissura.
 
-*A Warframe companion for Linux (Steam + Proton): inventory, farm routes, statistics, warframe.market orders and relic reward values on the fissure reward screen.*
+*A Warframe companion for Linux (Steam + Proton): inventory, a daily summary (Foundry, syndicates, Nightwave, relics, Baro, rivens), farm routes, statistics, warframe.market orders and relic reward values on the fissure reward screen.*
 
 ## Baixar e instalar
 

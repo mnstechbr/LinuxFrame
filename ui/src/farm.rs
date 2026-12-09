@@ -258,6 +258,25 @@ pub struct World {
     pub fissures: Vec<Fissure>,
     /// Baro Ki'Teer: (arrival, departure).
     pub baro: Option<(i64, i64)>,
+    pub nightwave: Option<Nightwave>,
+}
+
+/// The running Nightwave season: its syndicate tag, end, and the challenges up now.
+#[derive(Default)]
+pub struct Nightwave {
+    pub tag: String,
+    pub expiry: i64,
+    pub challenges: Vec<Challenge>,
+}
+
+pub struct Challenge {
+    /// Matches the ids in the account's challenge history.
+    pub id: String,
+    /// Last path segment in lowercase ("seasondailybulletjump"), the key of nightwave.json.
+    pub key: String,
+    /// Standing it gives: 1000 daily, 4500 weekly, 7000 elite.
+    pub standing: i64,
+    pub expiry: i64,
 }
 
 fn date(value: &Value) -> i64 {
@@ -276,7 +295,21 @@ impl World {
             mission: "MT_RAILJACK".into(), expiry: date(&storm["Expiry"]),
         })));
         let baro = state["VoidTraders"].get(0).map(|trader| (date(&trader["Activation"]), date(&trader["Expiry"])));
-        Self { time: state["Time"].as_i64().unwrap_or(0), fissures, baro }
+        let season = &state["SeasonInfo"];
+        let nightwave = season["AffiliationTag"].as_str().map(|tag| Nightwave {
+            tag: tag.to_owned(),
+            expiry: date(&season["Expiry"]),
+            challenges: season["ActiveChallenges"].as_array().into_iter().flatten().filter_map(|challenge| {
+                let path = challenge["Challenge"].as_str()?;
+                Some(Challenge {
+                    id: challenge["_id"]["$oid"].as_str()?.to_owned(),
+                    key: path.rsplit('/').next()?.to_lowercase(),
+                    standing: if challenge["Daily"].as_bool() == Some(true) { 1000 } else if path.contains("/WeeklyHard/") { 7000 } else { 4500 },
+                    expiry: date(&challenge["Expiry"]),
+                })
+            }).collect(),
+        });
+        Self { time: state["Time"].as_i64().unwrap_or(0), fissures, baro, nightwave }
     }
 
     /// Active fissures of a relic tier, soonest to expire first.

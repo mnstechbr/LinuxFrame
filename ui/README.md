@@ -50,6 +50,10 @@ O app só segue o jogo enquanto está aberto (janela ou bandeja); fechado de vez
 
 A tela **Estatísticas** mostra as moedas ao longo das sincronizações, a coleção por categoria, as mudanças recentes e o valor estimado do estoque negociável. As cotações vêm do Warframe.market em segundo plano, uma consulta a cada 1,2 s, primeiro para os itens negociáveis da conta e depois para todos os mods (usadas também em **Ordenar por → Preço**). Cada cotação vale por 24 horas. O valor é a mediana das cinco ofertas de venda online mais baratas vezes a quantidade; mods contam como nível 0 e relíquias como intactas.
 
+## Hoje
+
+A aba **Hoje** junta o que vale olhar a cada dia: o que está na Fundição e quando fica pronto (com aviso no sistema), a reputação diária que falta em cada sindicato, os desafios da Nightwave feitos e restantes, o plano das suas relíquias (platina e ducados esperados, e quais vale refinar a Radiante), quantos ducados as suas peças rendem para o Baro (com aviso quando ele chega) e o preço de mercado das rivens da conta. Tudo roda só com o app aberto.
+
 ## Farm
 
 A aba **Farm** mostra onde conseguir qualquer item: peças Prime, mods, recursos, Warframes e armas inteiros (com a melhor rota de cada parte que falta) e as moedas (créditos, platina, Endo, ducados). As fontes vêm das tabelas de drop de [drops.warframestat.us](https://drops.warframestat.us/), guardadas em `~/.cache/linuxframe/drops` e conferidas uma vez por dia pela versão. As fissuras ativas e o Baro vêm do estado do mundo oficial, a cada minuto.
@@ -58,11 +62,11 @@ Cada rota mostra a chance, as tentativas para 90%, o tempo esperado por unidade 
 
 ## Assistente de recompensas
 
-Com o LinuxFrame aberto (pode estar minimizado), a escolha de recompensa da fissura ganha uma faixa sob as cartas, com platina, ducados, posse e conjunto de cada carta. Pelo EE.log do Warframe o app sabe quando a missão é de fissura; só nela confere o título da tela algumas vezes por segundo e, quando a escolha abre, captura a janela do jogo e lê os nomes com o Tesseract (`tesseract` com o pacote `eng`; com `tesseract-langpack-por` lê melhor nomes em português). O app roda pelo X11 (XWayland) para a faixa poder ficar acima do jogo.
+Com o LinuxFrame aberto (pode estar minimizado), a escolha de recompensa da fissura ganha uma faixa sob as cartas, com platina, ducados, posse e conjunto de cada carta. Quando uma carta claramente vale mais, ela ganha o selo **Melhor escolha** com o motivo (falta para você, mais platina ou mais ducados). Pelo EE.log do Warframe o app sabe quando a missão é de fissura; só nela confere o título da tela algumas vezes por segundo e, quando a escolha abre, captura a janela do jogo e lê os nomes com o Tesseract (`tesseract` com o pacote `eng`; com `tesseract-langpack-por` lê melhor nomes em português). O app roda pelo X11 (XWayland) para a faixa poder ficar acima do jogo.
 
 ## Combos na tela
 
-Com o Dante ou o Lavos equipado e o jogo em foco, um cartão pequeno mostra as teclas de cada combo e o efeito, e acompanha as teclas 1 a 4 conforme você aperta (ordem das Verses do Dante; elementos segurados do Lavos). O Warframe vem do EE.log, pelo seu avatar na nave ou no Arsenal (os dos colegas de esquadrão não contam). Tamanho e posição ficam em Configurações → Combos na tela.
+Com o Dante ou o Lavos equipado e o jogo em foco, um cartão pequeno mostra as teclas de cada combo e o efeito, e acompanha as teclas 1 a 4 conforme você aperta (ordem das Verses do Dante; elementos segurados do Lavos). O Warframe vem do EE.log, pelo seu avatar na nave ou no Arsenal (os dos colegas de esquadrão não contam). Equinox, Ivara e Wisp ganham um cartão de consulta com o que cada tecla faz (forma, flechas e reservatórios), sem acompanhar o estado. Tamanho e posição ficam em Configurações → Combos na tela.
 
 ## Idioma
 

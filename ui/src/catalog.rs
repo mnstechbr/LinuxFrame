@@ -261,6 +261,12 @@ pub struct Account {
     pub revision: String,
     /// Mastery affinity of every item ever ranked (`XPInfo`), by canonical id.
     pub xp: HashMap<String, u64>,
+    /// Syndicates, daily standing and Nightwave history (empty from an older collector).
+    pub progress: linuxframe_inventory::inventory::Progress,
+    /// Foundry: item being built and when it is ready (Unix seconds).
+    pub foundry: Vec<(String, i64)>,
+    /// Rivens unveiled: weapon path and rerolls.
+    pub rivens: Vec<(String, u64)>,
 }
 
 fn owned_section(group: &str, id: &str) -> Section {
@@ -283,10 +289,16 @@ impl Account {
         }
         let xp = document["categorias"]["XPInfo"].as_array().map(|rows| rows.iter()
             .filter_map(|row| Some((canonical(row["item"].as_str()?), row["atributos"]["XP"].as_u64()?))).collect()).unwrap_or_default();
+        let rows = |group: &str| document["categorias"][group].as_array().cloned().unwrap_or_default();
+        let foundry = rows("PendingRecipes").iter()
+            .filter_map(|row| Some((row["item"].as_str()?.to_owned(), row["atributos"]["Pronto"].as_i64()?))).collect();
+        let rivens = rows("Upgrades").iter().filter_map(|row| Some((row["atributos"]["Arma"].as_str()?.to_owned(),
+            row["atributos"]["Rerolagens"].as_u64().unwrap_or_default()))).collect();
         let snapshot: Export = serde_json::from_value(document)?;
         // An ObjectId starts with its creation time: 8 hex digits of Unix seconds.
         let synced = snapshot.sincronizacao.get(..8).and_then(|hex| i64::from_str_radix(hex, 16).ok());
-        let mut result = Self { currencies: snapshot.moedas, synced, revision: snapshot.sincronizacao.clone(), xp, ..Self::default() };
+        let mut result = Self { currencies: snapshot.moedas, synced, revision: snapshot.sincronizacao.clone(), xp,
+            progress: snapshot.progresso.clone(), foundry, rivens, ..Self::default() };
         for (group, coverage) in snapshot.cobertura {
             if coverage.classificacao != Classification::Inventario {
                 continue;
