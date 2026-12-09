@@ -1,9 +1,9 @@
 //! Combo reminder for the Warframes whose abilities combine keys (Dante's verses, Lavos' elements):
 //! a small click-through card over the game, following the number keys as they are pressed.
 //!
-//! Which Warframe: the active loadout in the inventory, or the newer EE.log sign of one of these
-//! Warframes loading. Keys: XInput2 raw events, which the X server sends while the game (an X
-//! client under XWayland) has the focus, with no delay.
+//! Which Warframe: the one EE.log shows on the player's own avatar in the orbiter or the Arsenal.
+//! Keys: XInput2 raw events, which the X server sends while the game (an X client under XWayland)
+//! has the focus, with no delay.
 
 use crate::{design, locale::Language};
 use eframe::egui::{self, pos2, vec2, Color32, Context, Rect, Stroke, ViewportBuilder, ViewportId};
@@ -58,23 +58,19 @@ fn frame_of(path: &str) -> Option<&'static Frame> {
     FRAMES.iter().find(|frame| frame.folder == folder)
 }
 
-/// EE.log: a Warframe started loading (its passive), so it just entered the game. `Some(None)`
-/// is one without combos. Passives loaded for a skin's animations (root-type under
-/// /Lotus/Upgrades/) are not the Warframe itself.
+/// EE.log: the game dressed the player's own avatar in the orbiter or the Arsenal (squadmates in a
+/// mission are `TennoAvatar…`, the end-of-mission diorama `TennoDioramaAvatar…`). `Some(None)` is a
+/// Warframe without combos. Passive loads are no sign: the game loads them once per run, and for
+/// squadmates and skins too.
 pub fn loaded_in_log(line: &str) -> Option<Option<&'static Frame>> {
-    let rest = line.split("Spot-loading ").nth(1)?;
-    let path = rest.split_whitespace().next()?;
-    let path = path.strip_suffix(".lua").unwrap_or(path);
-    if !path.starts_with("/Lotus/Powersuits/") || !path.ends_with("Passive") {
+    let (avatar, controller) = line.split(" Game [Info]: ").nth(1)?.split_once(" - changing anim controller to ")?;
+    if !["TennoShipAvatar", "TennoShipDisplayAvatar", "TennoAvatarArsenal"].iter().any(|own| avatar.strip_prefix(own).is_some_and(|id| id.bytes().all(|b| b.is_ascii_digit()))) {
         return None;
     }
-    if rest.split("root-type: ").nth(1).is_some_and(|root| !root.starts_with("/Lotus/Powersuits/")) {
-        return None;
-    }
-    Some(frame_of(path))
+    Some(FRAMES.iter().find(|frame| controller.starts_with(frame.folder)))
 }
 
-/// The Warframe EE.log last loaded in this run of the game (`None` before one loads or after the
+/// The player's Warframe last seen in EE.log in this run of the game (`None` before one loads or after the
 /// game closes), so the card never shows in the launcher, the login screen or another Warframe.
 static SEEN_IN_LOG: Mutex<Option<&'static Frame>> = Mutex::new(None);
 
@@ -481,14 +477,14 @@ mod tests {
     fn finds_warframes_in_paths_and_log() {
         assert_eq!(frame_of("/Lotus/Powersuits/Alchemist/LavosPrime").map(|frame| frame.name), Some("LAVOS"));
         assert!(frame_of("/Lotus/Powersuits/Rhino/Rhino").is_none());
-        let line = "25.711 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/PagemasterPassive";
-        assert_eq!(loaded_in_log(line).flatten().map(|frame| frame.name), Some("DANTE"));
-        // As the game writes it now (EE.log of 2026-11-30).
-        let line = "12.216 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/PagemasterPassive.lua (root-type: /Lotus/Powersuits/Pagemaster/PagemasterBaseSuit)";
-        assert_eq!(loaded_in_log(line).flatten().map(|frame| frame.name), Some("DANTE"));
-        assert!(loaded_in_log("1.0 Sys [Info]: Spot-loading /Lotus/Powersuits/Pagemaster/Abilities").is_none());
-        // Another Warframe replaces the card; a skin's borrowed passive does not.
-        assert_eq!(loaded_in_log("78.236 Sys [Info]: Spot-loading /Lotus/Powersuits/Rhino/RhinoPassive.lua during batch loading!").map(|frame| frame.is_none()), Some(true));
-        assert!(loaded_in_log("22.906 Sys [Info]: Spot-loading /Lotus/Powersuits/ConcreteFrame/ConcretePassive.lua (root-type: /Lotus/Upgrades/Skins/Pagemaster/PagemasterNobleAnims)").is_none());
+        // EE.log of 2026-12-09: Dante in the orbiter, squadmates' Rhino and Gyre in the mission.
+        let own = |line: &str| loaded_in_log(line).map(|frame| frame.map(|frame| frame.name));
+        assert_eq!(own("26.606 Game [Info]: TennoShipDisplayAvatar13 - changing anim controller to PagemasterAnimController"), Some(Some("DANTE")));
+        assert_eq!(own("233.988 Game [Info]: TennoAvatarArsenal44 - changing anim controller to PagemasterAnimController"), Some(Some("DANTE")));
+        assert_eq!(own("235.589 Game [Info]: TennoShipAvatar24 - changing anim controller to AlchemistAnimController"), Some(Some("LAVOS")));
+        assert_eq!(own("235.589 Game [Info]: TennoShipAvatar24 - changing anim controller to RhinoAnimController"), Some(None));
+        assert_eq!(own("80.327 Game [Info]: TennoAvatar1931 - changing anim controller to GyreAnimController"), None, "a squadmate");
+        assert_eq!(own("442.353 Game [Info]: TennoDioramaAvatar57 - changing anim controller to RhinoAnimController"), None);
+        assert_eq!(own("77.743 Sys [Info]: Spot-loading /Lotus/Powersuits/Rhino/RhinoPassive.lua during batch loading!"), None);
     }
 }
