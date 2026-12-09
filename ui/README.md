@@ -62,7 +62,7 @@ Com o LinuxFrame aberto (pode estar minimizado), a escolha de recompensa da fiss
 
 ## Combos na tela
 
-Com o Dante ou o Lavos equipado e o jogo em foco, um cartão pequeno mostra as teclas de cada combo e o efeito, e acompanha as teclas 1 a 4 conforme você aperta (ordem das Verses do Dante; elementos segurados do Lavos). O Warframe vem do loadout ativo no inventário ou do EE.log quando ele carrega no jogo. Tamanho e posição ficam em Configurações → Combos na tela.
+Com o Dante ou o Lavos equipado e o jogo em foco, um cartão pequeno mostra as teclas de cada combo e o efeito, e acompanha as teclas 1 a 4 conforme você aperta (ordem das Verses do Dante; elementos segurados do Lavos). O Warframe vem do EE.log, pelo seu avatar na nave ou no Arsenal (os dos colegas de esquadrão não contam). Tamanho e posição ficam em Configurações → Combos na tela.
 
 ## Idioma
 
